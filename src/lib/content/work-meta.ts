@@ -31,7 +31,7 @@ export const WORK_META: readonly WorkMeta[] = [
     role: "Senior Product Engineer",
     period: "Sep 2025 - Present",
     summary:
-      "Founded Fyxer's notetaker desktop app, then moved to the enterprise pod - SCIM, marketplace billing, and Outlook.",
+      "Founded Fyxer's notetaker desktop app, then shipped SCIM and marketplace billing and made the meeting bots reliable.",
     logo: "/companies/fyxer.png",
     color: "#0f172a",
   },

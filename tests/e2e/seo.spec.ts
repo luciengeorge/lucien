@@ -187,7 +187,7 @@ test.describe("route <head> metadata", () => {
       path: "/work/fyxer",
       title: "Senior Product Engineer at Fyxer | Lucien George",
       description:
-        "Founded Fyxer's notetaker desktop app, then moved to the enterprise pod - SCIM, marketplace billing, and Outlook.",
+        "Founded Fyxer's notetaker desktop app, then shipped SCIM and marketplace billing and made the meeting bots reliable.",
       ogType: "article",
       canonical: "https://www.luciengeorge.com/work/fyxer",
       jsonLdType: "Article",
