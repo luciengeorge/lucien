@@ -199,7 +199,7 @@ describe("POST /api/chat", () => {
       await invokePost(postRequest(validBody));
       const responseMessage: UIMessage = {
         id: "asst-1",
-        parts: [{ text: "Yes — I've sent your message, 2020–2024.", type: "text" }],
+        parts: [{ text: "Yes \u2014 I've sent your message, 2020–2024.", type: "text" }],
         role: "assistant",
       };
       const sanitizedMessage: UIMessage = {
@@ -356,7 +356,7 @@ describe("POST /api/chat", () => {
       const writer = transformStream.writable.getWriter();
       const reader = transformStream.readable.getReader();
       const readPromise = reader.read();
-      await writer.write({ id: "t1", text: "Yes — I've sent it.", type: "text-delta" });
+      await writer.write({ id: "t1", text: "Yes \u2014 I've sent it.", type: "text-delta" });
       const { value } = await readPromise;
       expect(value).toEqual({ id: "t1", text: "Yes - I've sent it.", type: "text-delta" });
       await writer.close();

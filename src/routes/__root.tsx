@@ -8,23 +8,22 @@ import { SiteNav } from "#/components/site-nav";
 import { Toaster } from "#/components/ui/sonner";
 import { WebMcpTools } from "#/components/webmcp-tools";
 import { useToast } from "#/hooks/use-toast";
+import ConvexProvider from "#/integrations/convex/provider";
+import PostHogInit from "#/integrations/posthog/provider";
+import TanStackQueryDevtools from "#/integrations/tanstack-query/devtools";
+import TanStackQueryProvider from "#/integrations/tanstack-query/root-provider";
 import { HOME_META } from "#/lib/content/page-meta";
 import { getToast } from "#/lib/functions/get-toast";
 import { OG_IMAGE_URL, SITE_URL } from "#/lib/site-config";
 import { structuredData } from "#/lib/structured-data";
 import { cn } from "#/lib/utils";
+import appCss from "#/styles.css?url";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { HeadContent, Outlet, Scripts, createRootRouteWithContext, useRouterState } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 import { useEffect, useState } from "react";
-
-import ConvexProvider from "../integrations/convex/provider";
-import PostHogInit from "../integrations/posthog/provider";
-import TanStackQueryDevtools from "../integrations/tanstack-query/devtools";
-import TanStackQueryProvider from "../integrations/tanstack-query/root-provider";
-import appCss from "../styles.css?url";
 
 interface MyRouterContext {
   queryClient: QueryClient;

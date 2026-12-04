@@ -1,4 +1,4 @@
-const DASH = /(\s*)([–—])(\s*)/g;
+const DASH = /(\s*)([–\u2014])(\s*)/g;
 
 /** A digit on both sides means a range ("2020–2024"), where a tight hyphen is correct. */
 function isNumericRange(text: string, dashIndex: number, matchLength: number): boolean {
@@ -13,8 +13,8 @@ function isNumericRange(text: string, dashIndex: number, matchLength: number): b
  * The hyphen is only left tight for a numeric range ("2020–2024" -> "2020-2024").
  * Everywhere else it gets spaces, because a tight dash between words is a
  * parenthetical rather than a range and a bare hyphen welds the two words into
- * one: "his own ventures—including" became "ventures-including", and
- * "Localista—Lucien" read as a compound surname. That shipped to the live
+ * one: "his own ventures\u2014including" became "ventures-including", and
+ * "Localista\u2014Lucien" read as a compound surname. That shipped to the live
  * homepage intro, so the spacing here is load-bearing rather than cosmetic.
  */
 export function stripDashes(text: string): string {

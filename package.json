@@ -2,6 +2,7 @@
   "name": "lucien",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.33.0",
   "imports": {
     "#/*": "./src/*"
   },
@@ -21,6 +22,7 @@
     "format:check": "oxfmt --check .",
     "format": "oxfmt .",
     "typecheck": "tsgo --noEmit",
+    "check": "pnpm lint:check && pnpm typecheck && pnpm test",
     "intro:refresh": "dotenv -e .env.local -- tsx scripts/refresh-intro.ts",
     "voice:sync": "dotenv -e .env.local -- tsx scripts/voice-sync.ts"
   },

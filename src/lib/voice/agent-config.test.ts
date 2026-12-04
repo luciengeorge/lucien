@@ -1,8 +1,8 @@
+import { MOODS } from "#/lib/chat/mood";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { MOODS } from "../chat/mood";
 import { buildVoiceAgentConfig, CONTACT_FORM_TOOL, MOOD_TOOL } from "./agent-config";
 
 const CONTENT_DIR = join(import.meta.dirname, "..", "..", "..", "content");

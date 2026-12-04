@@ -12,7 +12,6 @@ on:
   workflow_dispatch: {}
 
 env:
-  PNPM_VERSION: 10.33.0
   NODE_VERSION: 24
   HUGEICONS_TOKEN: ${{ secrets.HUGEICONS_TOKEN }}
 
@@ -36,8 +35,6 @@ jobs:
           # The commit Vercel just deployed, so the corpus matches what visitors are served.
           ref: ${{ github.event.deployment.sha || github.sha }}
       - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}

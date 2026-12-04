@@ -1,6 +1,6 @@
-import { redirect, type RedirectOptions } from "@tanstack/react-router";
+import type { ToastInput } from "#/lib/toast";
 
-import type { ToastInput } from "../toast";
+import { redirect, type RedirectOptions } from "@tanstack/react-router";
 
 import { setToast } from "./set-toast";
 

@@ -42,7 +42,7 @@ export function buildAgentInstructions(): string {
     ``,
     `Every page has a markdown twin at the same path plus \`.md\`, so [${SITE_URL}/work/fyxer](${SITE_URL}/work/fyxer) is also [${SITE_URL}/work/fyxer.md](${SITE_URL}/work/fyxer.md). The canonical URLs negotiate markdown as well, per [acceptmarkdown.com](https://acceptmarkdown.com) and RFC 9110: ask for \`text/markdown\` and you get markdown back from the URL you found in search, with \`Vary: Accept\` so a cache keeps the two apart. A browser still gets HTML, because the header is ranked properly (q-value, then specificity) rather than substring-matched.`,
     ``,
-    `The source is open: [github.com/luciengeorge/lucien](https://github.com/luciengeorge/lucien). It is a TanStack Start app on Vercel with Convex behind it, and the assistant answers out of a retrieval index built from the same markdown that renders these pages. \`AGENTS.md\` and \`CODEBASE_ARCHITECTURE.md\` sit at the repository root, which is what a coding agent should read before changing anything in it.`,
+    `The source is open: [github.com/luciengeorge/lucien](https://github.com/luciengeorge/lucien). It is a TanStack Start app on Vercel with Convex behind it, and the assistant answers from the full text of the same markdown that renders these pages. \`AGENTS.md\` at the repository root is what a coding agent should read before changing anything in it.`,
     ``,
     `## What this site is not`,
     ``,

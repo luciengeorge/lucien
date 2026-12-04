@@ -25,7 +25,7 @@ describe("intro", () => {
 
   it("writes the intro from the whole corpus and serves it", async () => {
     const t = convexTest(schema, modules);
-    generateText.mockResolvedValue({ text: "Hi, I'm Poof — Lucien's assistant." });
+    generateText.mockResolvedValue({ text: "Hi, I'm Poof \u2014 Lucien's assistant." });
 
     await t.action(internal.intro.refreshIntro, { contentHash: "abc", corpus: "<document>Lucien</document>" });
 

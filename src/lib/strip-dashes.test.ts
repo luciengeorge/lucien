@@ -4,7 +4,7 @@ import { stripDashes } from "./strip-dashes";
 
 describe("stripDashes", () => {
   it("replaces an em-dash surrounded by spaces with a hyphen", () => {
-    expect(stripDashes("Yes — I've sent your message.")).toBe("Yes - I've sent your message.");
+    expect(stripDashes("Yes \u2014 I've sent your message.")).toBe("Yes - I've sent your message.");
   });
 
   it("replaces an en-dash used as a range with a hyphen", () => {
@@ -12,7 +12,7 @@ describe("stripDashes", () => {
   });
 
   it("replaces a bare em-dash with a hyphen", () => {
-    expect(stripDashes("—")).toBe("-");
+    expect(stripDashes("\u2014")).toBe("-");
   });
 
   it("replaces a bare en-dash with a hyphen", () => {
@@ -20,7 +20,7 @@ describe("stripDashes", () => {
   });
 
   it("collapses surrounding spaces around an em-dash", () => {
-    expect(stripDashes("one  —  two")).toBe("one - two");
+    expect(stripDashes("one  \u2014  two")).toBe("one - two");
   });
 
   it("leaves text with no dashes unchanged", () => {
@@ -28,7 +28,7 @@ describe("stripDashes", () => {
   });
 
   it("replaces multiple dashes in the same string", () => {
-    expect(stripDashes("Fyxer — 2023–2024 — Senior Product Engineer")).toBe(
+    expect(stripDashes("Fyxer \u2014 2023–2024 \u2014 Senior Product Engineer")).toBe(
       "Fyxer - 2023-2024 - Senior Product Engineer",
     );
   });
@@ -45,10 +45,10 @@ describe("stripDashes", () => {
    * parses as a compound surname.
    */
   it("spaces a tight dash between words, so it cannot weld them together", () => {
-    expect(stripDashes("his own ventures—including Impact Lebanon")).toBe(
+    expect(stripDashes("his own ventures\u2014including Impact Lebanon")).toBe(
       "his own ventures - including Impact Lebanon",
     );
-    expect(stripDashes("Localista—Lucien focuses")).toBe("Localista - Lucien focuses");
+    expect(stripDashes("Localista\u2014Lucien focuses")).toBe("Localista - Lucien focuses");
   });
 
   it("still keeps a numeric range tight, because there the hyphen is correct", () => {
@@ -57,14 +57,14 @@ describe("stripDashes", () => {
   });
 
   it("spaces a dash that joins a word to a number, which is never a range", () => {
-    expect(stripDashes("shipped—2024 was the year")).toBe("shipped - 2024 was the year");
+    expect(stripDashes("shipped\u20142024 was the year")).toBe("shipped - 2024 was the year");
   });
 
   it("never produces a hyphen with a word character on both sides", () => {
     const samples = [
-      "his own ventures—including Impact Lebanon, Skyla, and Localista—Lucien focuses",
-      "one—two—three",
-      "Yes — I've sent your message.",
+      "his own ventures\u2014including Impact Lebanon, Skyla, and Localista\u2014Lucien focuses",
+      "one\u2014two\u2014three",
+      "Yes \u2014 I've sent your message.",
       "2020–2024",
     ];
     for (const sample of samples) {

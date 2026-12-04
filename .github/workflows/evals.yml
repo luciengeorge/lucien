@@ -30,7 +30,6 @@ permissions:
   pull-requests: write
 
 env:
-  PNPM_VERSION: 10.33.0
   NODE_VERSION: 24
   HUGEICONS_TOKEN: ${{ secrets.HUGEICONS_TOKEN }}
 
@@ -42,8 +41,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}

@@ -48,6 +48,7 @@ function fallbackMarkdown(): string {
     `- [Writing](/writing): how the things above actually work.`,
     `- [Education](/education) and [Resume](/resume): degrees, programs, and the full resume with a PDF.`,
     `- [Contact](/contact): how to reach him, and what to reach him about.`,
+    `- [Privacy](/privacy): what this site collects and how to have it deleted.`,
     ``,
     `## For crawlers and agents`,
     ``,
