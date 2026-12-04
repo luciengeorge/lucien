@@ -25,7 +25,7 @@ A TanStack Start full-stack app: a public chat UI grounded in markdown about Luc
 - Sentry, PostHog, Vercel Analytics + Speed Insights
 - Vitest (unit/convex/jsdom) + Playwright (e2e) + a Poof eval harness
 - oxfmt + oxlint, `tsgo` (TS native preview) for typecheck
-- pnpm, Node 22
+- pnpm, Node 24 (`.nvmrc`); pnpm version pinned by `packageManager`
 
 ### Models
 
@@ -74,7 +74,7 @@ tests/e2e/                Playwright specs
 3. It loads the conversation from Convex (`getConversationById`).
 4. The whole `content/` corpus and today's date fill `content/system-prompt.md` (`{context}`, `{today}`) via `renderSystemPrompt` (`src/lib/chat/system-prompt.ts`), shared with the eval harness.
 5. The user message is persisted; `gpt-5.6-luna` streams the answer (with the `download_resume`, `link_work_entry` and `contact_lucien` tools).
-8. `onFinish` persists the assistant message.
+6. `onFinish` persists the assistant message.
 
 The homepage's first message is a separate **cached intro** (`convex/intro.ts`) so a new visit renders an LLM intro without a per-request model call. `refreshIntro` generates it from the same full corpus the chat uses, once per prompt version (`INTRO_VERSION`) and content hash, and stores it in the `intros` table. `getCachedIntro` returns the current one (the latest written, or re-promoted when content rolls back), or `null` before the first refresh (callers then use the static `HOMEPAGE_INTRO_FALLBACK`). The `Refresh intro` workflow (`.github/workflows/intro.yml`) runs it after every successful production deploy (GitHub `deployment_status` from Vercel), and on manual dispatch. It has to wait for the deploy: Vercel's build command (`pnpm dlx convex deploy --cmd 'pnpm build'`) is what deploys the Convex functions.
 
@@ -220,7 +220,7 @@ Relevant files: `src/start.ts`, `src/server.ts`, `src/router.tsx`, `vite.config.
 
 - Built with Vite + Nitro; deployed to Vercel
 - `nitro.config.ts` sets security headers (CSP/HSTS/etc.), edge-caches the homepage, and `no-store`s API routes
-- `pnpm build` copies `instrument.server.mjs` into the server output for runtime Sentry/OTel
+- `pnpm build` copies `instrument.server.mjs` into the server output for runtime Sentry (errors only: no tracing, no OTel auto-instrumentation)
 
 ## Adding content
 

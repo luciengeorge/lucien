@@ -111,6 +111,44 @@
     "unicorn/prefer-set-size": "warn",
     "unicorn/prefer-string-starts-ends-with": "off",
   },
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**", "!../../{,../,../../}{content,convex,evals}/**"],
+                "message": "Inside src, import through the #/ alias (#/* maps to src/*), not ../",
+              },
+              {
+                "group": ["@sentry/*"],
+                "message": "Sentry stays out of app code: server instrumentation was trimmed for edge-cacheability and fast cold starts. Log through #/lib/logger; Sentry wiring lives only in src/server.ts, src/start.ts, src/router.tsx (lazy client) and src/lib/logger.ts.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      "files": ["src/server.ts", "src/start.ts", "src/router.tsx", "src/lib/logger.ts", "src/lib/logger.test.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**", "!../../{,../,../../}{content,convex,evals}/**"],
+                "message": "Inside src, import through the #/ alias (#/* maps to src/*), not ../",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ],
   "settings": {
     "jsx-a11y": {
       "polymorphicPropName": null,

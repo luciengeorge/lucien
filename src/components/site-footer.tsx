@@ -6,7 +6,7 @@ import { SOCIAL_LINKS } from "#/lib/social-links";
  * navigates to on purpose (contact, privacy) or the files only agents read.
  * Content pages scroll, so they can carry a footer, which is where both belong.
  */
-const PAGES = [
+export const FOOTER_PAGES = [
   { to: "/about", label: "About" },
   { to: "/work", label: "Work" },
   { to: "/writing", label: "Writing" },
@@ -30,7 +30,7 @@ export function SiteFooter() {
     <footer className="mx-auto w-full max-w-3xl border-t border-neutral-950/10 px-4 py-10 sm:px-6">
       <nav aria-label="Pages">
         <ul className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-          {PAGES.map((page) => (
+          {FOOTER_PAGES.map((page) => (
             <li key={page.to}>
               <NavLink to={page.to} className="text-neutral-600 transition-colors hover:text-neutral-950">
                 {page.label}

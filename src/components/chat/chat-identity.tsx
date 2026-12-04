@@ -1,12 +1,11 @@
+import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
 import { HOMEPAGE_FALLBACK_HTML } from "#/lib/content/homepage-fallback";
 import { cn } from "#/lib/utils";
 import { PlusSignIcon } from "@hugeicons-pro/core-solid-rounded";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, useState } from "react";
 import { useSpinDelay } from "spin-delay";
-
-import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 
 /**
  * Who the page is about, in as little height as possible: the conversation is the page, so
