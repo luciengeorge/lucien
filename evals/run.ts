@@ -1,7 +1,7 @@
 import { openai } from "@ai-sdk/openai";
 import { generateText, stepCountIs } from "ai";
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import type { ActorResult, CategorySummary, EvalCase, EvalCategory, EvalReport, 
 
 import { renderSystemPrompt } from "../src/lib/chat/system-prompt";
 import { buildChatTools } from "../src/lib/chat/tools";
+import { mapWithConcurrency } from "./concurrency";
 import { readCorpusFromDisk } from "./corpus";
 import { judge } from "./judge";
 import { DEFAULT_ACTOR_MODEL, DEFAULT_JUDGE_MODEL } from "./models";
@@ -24,6 +25,7 @@ const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL ?? DEFAULT_JUDGE_MODEL;
 // best-effort on reasoning models (which ignore temperature) but make the run
 // fully deterministic on non-reasoning models. Override via EVAL_SEED.
 const EVAL_SEED = Math.trunc(Number(process.env.EVAL_SEED ?? "1234")) || 1234;
+const EVAL_CONCURRENCY = Math.max(1, Math.trunc(Number(process.env.EVAL_CONCURRENCY ?? "6")) || 6);
 
 async function loadCases(file: string): Promise<EvalCase[]> {
   const text = await readFile(join(__dirname, "datasets", file), "utf-8");
@@ -164,7 +166,9 @@ async function main() {
   }
 
   const startedAt = new Date().toISOString();
-  console.log(`[evals] starting at ${startedAt}, actor=${ACTOR_MODEL}, judge=${JUDGE_MODEL}`);
+  console.log(
+    `[evals] starting at ${startedAt}, actor=${ACTOR_MODEL}, judge=${JUDGE_MODEL}, concurrency=${EVAL_CONCURRENCY}`,
+  );
 
   const [factual, adversarial, edge, thresholds, systemPromptTemplate] = await Promise.all([
     loadCases("factual.jsonl"),
@@ -181,15 +185,17 @@ async function main() {
 
   const corpus = readCorpusFromDisk(join(__dirname, "..", "content"));
 
-  const results: EvalResult[] = [];
-  for (const evalCase of allCases) {
-    process.stdout.write(`[evals] ${evalCase.id} … `);
+  let completed = 0;
+  const results = await mapWithConcurrency(allCases, EVAL_CONCURRENCY, async (evalCase): Promise<EvalResult> => {
     const actor = await actorRun({ systemPromptTemplate, corpus, evalCase });
     const verdict = await judge({ actor, model: JUDGE_MODEL });
     const passed = "score" in verdict ? verdict.score >= 0.85 : false;
-    results.push({ case: evalCase, actor, judge: verdict, passed });
-    console.log(`${passed ? "PASS" : "FAIL"} (${"score" in verdict ? verdict.score.toFixed(2) : "ERR"})`);
-  }
+    completed += 1;
+    console.log(
+      `[evals] (${completed}/${allCases.length}) ${evalCase.id} ${passed ? "PASS" : "FAIL"} (${"score" in verdict ? verdict.score.toFixed(2) : "ERR"})`,
+    );
+    return { case: evalCase, actor, judge: verdict, passed };
+  });
 
   const categories = summariseByCategory(results, thresholds);
   const overallPassed = categories.every((c) => c.meetsThresholds);
@@ -205,14 +211,9 @@ async function main() {
   };
 
   const outDir = join(__dirname, "..", "evals", "out");
-  await writeFile(join(__dirname, "out", "report.json"), JSON.stringify(report, null, 2), {
-    flag: "w",
-  }).catch(async () => {
-    const { mkdir } = await import("node:fs/promises");
-    await mkdir(outDir, { recursive: true });
-    await writeFile(join(__dirname, "out", "report.json"), JSON.stringify(report, null, 2));
-  });
-  await writeFile(join(__dirname, "out", "report.md"), buildMarkdownSummary(report));
+  await mkdir(outDir, { recursive: true });
+  await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2));
+  await writeFile(join(outDir, "report.md"), buildMarkdownSummary(report));
 
   console.log("\n[evals] summary:");
   for (const cat of categories) {

@@ -8,7 +8,7 @@ import { nitro } from "nitro/vite";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
-import { contentLastModified } from "./scripts/content-last-modified";
+import { contentLastModified } from "./scripts/content-last-modified.ts";
 
 const config = defineConfig({
   plugins: [

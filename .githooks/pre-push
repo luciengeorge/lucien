@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -eu
+
+# Run the fast local checks (~2s) before pushing so lint/format/type errors
+# never burn a CI cycle. Bypass in emergencies with `git push --no-verify`.
+pnpm lint:check
+pnpm typecheck
