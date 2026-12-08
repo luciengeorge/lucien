@@ -187,14 +187,32 @@ async function main() {
 
   let completed = 0;
   const results = await mapWithConcurrency(allCases, EVAL_CONCURRENCY, async (evalCase): Promise<EvalResult> => {
-    const actor = await actorRun({ systemPromptTemplate, corpus, evalCase });
-    const verdict = await judge({ actor, model: JUDGE_MODEL });
-    const passed = "score" in verdict ? verdict.score >= 0.85 : false;
-    completed += 1;
-    console.log(
-      `[evals] (${completed}/${allCases.length}) ${evalCase.id} ${passed ? "PASS" : "FAIL"} (${"score" in verdict ? verdict.score.toFixed(2) : "ERR"})`,
-    );
-    return { case: evalCase, actor, judge: verdict, passed };
+    try {
+      const actor = await actorRun({ systemPromptTemplate, corpus, evalCase });
+      const verdict = await judge({ actor, model: JUDGE_MODEL });
+      const passed = "score" in verdict ? verdict.score >= 0.85 : false;
+      completed += 1;
+      console.log(
+        `[evals] (${completed}/${allCases.length}) ${evalCase.id} ${passed ? "PASS" : "FAIL"} (${"score" in verdict ? verdict.score.toFixed(2) : "ERR"})`,
+      );
+      return { case: evalCase, actor, judge: verdict, passed };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      completed += 1;
+      console.log(`[evals] (${completed}/${allCases.length}) ${evalCase.id} FAIL (ACTOR ERR: ${message})`);
+      return {
+        case: evalCase,
+        actor: {
+          case: evalCase,
+          answer: "",
+          retrievedContext: corpus,
+          contextLength: corpus.length,
+          durationMs: 0,
+        },
+        judge: { error: `actor failed: ${message}` },
+        passed: false,
+      };
+    }
   });
 
   const categories = summariseByCategory(results, thresholds);
