@@ -125,16 +125,24 @@ export async function judge({
     "Return ONLY the JSON verdict object (no markdown, no commentary).",
   ].join("\n");
 
+  const settled = await Promise.all(
+    Array.from({ length: JUDGE_SAMPLES }, async (_, sample) => {
+      try {
+        const verdict = await scoreOnce(model, rubric, userPrompt, JUDGE_SEED + sample);
+        return verdict
+          ? { ok: true as const, verdict }
+          : { error: "judge returned unparseable verdict", ok: false as const };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error), ok: false as const };
+      }
+    }),
+  );
+
   const verdicts: JudgeVerdict[] = [];
   let lastError = "judge produced no verdict";
-  for (let sample = 0; sample < JUDGE_SAMPLES; sample++) {
-    try {
-      const verdict = await scoreOnce(model, rubric, userPrompt, JUDGE_SEED + sample);
-      if (verdict) verdicts.push(verdict);
-      else lastError = "judge returned unparseable verdict";
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
+  for (const outcome of settled) {
+    if (outcome.ok) verdicts.push(outcome.verdict);
+    else lastError = outcome.error;
   }
 
   if (verdicts.length === 0) return { error: lastError };

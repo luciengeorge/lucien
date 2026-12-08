@@ -248,7 +248,8 @@ test.describe("typing anywhere on the page", () => {
   test("focuses the composer and puts the keystrokes in it", async ({ page }) => {
     await page.goto("/");
     const composer = page.getByRole("textbox").first();
-    await expect(composer).toBeEnabled({ timeout: 10_000 });
+    // Wait for the post-hydration autofocus effect so the keydown listener is mounted too.
+    await expect(composer).toBeFocused({ timeout: 10_000 });
     await composer.evaluate((node) => node.blur());
     await expect(composer).not.toBeFocused();
 
@@ -261,8 +262,9 @@ test.describe("typing anywhere on the page", () => {
   test("leaves shortcuts and space alone", async ({ page }) => {
     await page.goto("/");
     const composer = page.getByRole("textbox").first();
-    await expect(composer).toBeEnabled({ timeout: 10_000 });
+    await expect(composer).toBeFocused({ timeout: 10_000 });
     await composer.evaluate((node) => node.blur());
+    await expect(composer).not.toBeFocused();
 
     await page.keyboard.press("ControlOrMeta+c");
     await page.keyboard.press("Space");

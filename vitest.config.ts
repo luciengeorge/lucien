@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-import { contentLastModified } from "./scripts/content-last-modified";
+import { contentLastModified } from "./scripts/content-last-modified.ts";
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },

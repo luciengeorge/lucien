@@ -15,49 +15,33 @@ env:
   HUGEICONS_TOKEN: ${{ secrets.HUGEICONS_TOKEN }}
 
 jobs:
-  lint:
-    name: Lint
+  checks:
+    name: Lint & Typecheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        # Full history: the sitemap dates each page from its content file's
-        # last commit, and a shallow clone cannot see one that changed a while ago.
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint:check
-
-  typecheck:
-    name: Typecheck
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        # Full history: the sitemap dates each page from its content file's
-        # last commit, and a shallow clone cannot see one that changed a while ago.
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
+      - name: Lint & format
+        run: pnpm lint:check
+      - name: Typecheck
+        if: ${{ !cancelled() }}
+        run: pnpm typecheck
 
   unit:
     name: Unit + Convex tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        # Full history: the sitemap dates each page from its content file's
-        # last commit, and a shallow clone cannot see one that changed a while ago.
+        # Full commit history (without historical blobs): the sitemap dates each page from
+        # its content file's last commit, and a shallow clone cannot see older changes.
         with:
           fetch-depth: 0
+          filter: blob:none
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -71,10 +55,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        # Full history: the sitemap dates each page from its content file's
-        # last commit, and a shallow clone cannot see one that changed a while ago.
+        # Full commit history (without historical blobs): the sitemap dates each page from
+        # its content file's last commit, and a shallow clone cannot see older changes.
         with:
           fetch-depth: 0
+          filter: blob:none
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -108,8 +93,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -183,18 +166,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        # Full history: the sitemap dates each page from its content file's
-        # last commit, and a shallow clone cannot see one that changed a while ago.
+        # Full commit history (without historical blobs): the sitemap dates each page from
+        # its content file's last commit, and a shallow clone cannot see older changes.
         with:
           fetch-depth: 0
+          filter: blob:none
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install Playwright browsers
-        run: pnpm test:e2e:install
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright headless browser
+        # ubuntu-latest already ships the shared libraries Chromium needs; skipping --with-deps
+        # avoids apt-get on every run (which only installed CJK/Cyrillic fonts and caused 7-10m spikes).
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium --only-shell
       - name: Run Playwright tests
         env:
           VITE_CONVEX_URL: ${{ secrets.VITE_CONVEX_URL }}
