@@ -17,8 +17,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
 describe("repo rules", () => {
   it("has no em-dashes in tracked files (write \\u2014 in tests that need one)", () => {
-    const VENDORED = new Set([".github/workflows/pullfrog.yml"]);
-    const offenders = git("grep", "-lI", "\u2014").filter((file) => !VENDORED.has(file));
+    const offenders = git("grep", "-lI", "\u2014");
     expect(offenders).toEqual([]);
   });
 
