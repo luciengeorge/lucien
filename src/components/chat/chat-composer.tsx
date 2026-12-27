@@ -42,9 +42,9 @@ function useTypeAnywhereToFocus(textareaRef: React.RefObject<HTMLTextAreaElement
 }
 
 export function ChatComposer({
-  canSubmit,
+  canSubmit = true,
   isStreaming,
-  isSubmitting,
+  isSubmitting = false,
   message,
   onBlur,
   onChange,
@@ -58,11 +58,11 @@ export function ChatComposer({
   voiceDisabled = false,
   voiceResting = false,
 }: {
-  canSubmit: boolean;
+  canSubmit?: boolean;
   isStreaming: boolean;
-  isSubmitting: boolean;
+  isSubmitting?: boolean;
   message: string;
-  onBlur: React.FocusEventHandler<HTMLTextAreaElement>;
+  onBlur?: React.FocusEventHandler<HTMLTextAreaElement>;
   onChange: (value: string) => void;
   onResumeRequest: () => void;
   onStop: () => void;

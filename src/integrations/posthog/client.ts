@@ -1,5 +1,7 @@
 import type { PostHog } from "posthog-js";
 
+import { publicVitals } from "./public-vitals";
+
 // Lazy posthog-js singleton. Keeps the ~247KB posthog bundle out of the main
 // entry chunk: it is dynamically imported after hydration via loadPostHog().
 let instance: PostHog | null = null;
@@ -34,6 +36,12 @@ export function loadPostHog(): Promise<PostHog | null> {
     posthog.init(posthogKey, {
       api_host: posthogHost || "https://eu.i.posthog.com",
       autocapture: false,
+      capture_performance: { web_vitals: true },
+      before_send: (event) => {
+        if (event?.event !== "$web_vitals") return event;
+        const properties = publicVitals(event.properties);
+        return properties ? { ...event, properties, $set: undefined, $set_once: undefined } : null;
+      },
       capture_pageleave: true,
       capture_pageview: true,
       cookieless_mode: "always",
