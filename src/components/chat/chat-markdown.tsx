@@ -48,7 +48,7 @@ const components = { code: MarkdownCode };
 function plainParagraphs(text: string) {
   const paragraphs = text.split(/\n{2,}/);
   return paragraphs.every(
-    (part) => /^\p{L}[\p{L}\p{M}\p{N} .,!?;:’‘'"“”()…–—-]*$/u.test(part) && !/\bwww\./i.test(part),
+    (part) => /^\p{L}[\p{L}\p{M}\p{N} .,!?;:’‘'"“”()…–\u2014-]*$/u.test(part) && !/\bwww\./i.test(part),
   )
     ? paragraphs
     : null;
