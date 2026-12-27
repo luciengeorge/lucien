@@ -1,0 +1,15 @@
+version: 2
+registries:
+  hugeicons:
+    type: npm-registry
+    url: https://npm.hugeicons.com
+    token: ${{secrets.HUGEICONS_TOKEN}}
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Keep security updates enabled without opening routine version bump PRs.
+    open-pull-requests-limit: 0
+    registries:
+      - hugeicons
