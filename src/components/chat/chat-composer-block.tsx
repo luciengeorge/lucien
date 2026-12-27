@@ -1,12 +1,6 @@
-import { useForm } from "@tanstack/react-form";
-import { useImperativeHandle, useRef } from "react";
-import z from "zod";
+import { useImperativeHandle, useRef, useState } from "react";
 
 import { ChatComposer } from "./chat-composer";
-
-const FormSchema = z.object({
-  message: z.string().min(1),
-});
 
 export type ChatComposerHandle = {
   /** Back to the voice button, once a call it opened has closed. */
@@ -38,19 +32,8 @@ export function ChatComposerBlock({
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const voiceButtonRef = useRef<HTMLButtonElement>(null);
-  const form = useForm({
-    defaultValues: {
-      message: "",
-    },
-    validators: {
-      onSubmit: FormSchema,
-      // `onSend` only resolves once the whole reply has streamed, so clear first.
-      onSubmitAsync: ({ value }) => {
-        void onSend(value.message);
-        form.reset();
-      },
-    },
-  });
+  // Keep the one-field draft local so opening the chat doesn't load the form engine.
+  const [message, setMessage] = useState("");
 
   useImperativeHandle(
     ref,
@@ -60,8 +43,10 @@ export function ChatComposerBlock({
       },
       restore(text) {
         // A draft typed while the reply ran is kept after the restored question, never overwritten.
-        const draft = String(form.state.values.message).trim();
-        form.setFieldValue("message", draft ? `${text}\n${draft}` : text);
+        setMessage((current) => {
+          const draft = current.trim();
+          return draft ? `${text}\n${draft}` : text;
+        });
         // After the value has rendered, so the caret lands at the end of the restored text.
         requestAnimationFrame(() => {
           const textarea = textareaRef.current;
@@ -71,46 +56,32 @@ export function ChatComposerBlock({
         });
       },
     }),
-    [form],
+    [],
   );
 
   const onSubmit: React.SubmitEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    form.handleSubmit();
+    if (isStreaming || !message.trim()) return;
+    // The response streams asynchronously. New keystrokes belong to the next draft.
+    setMessage("");
+    void onSend(message);
   };
 
   return (
-    <form.Subscribe
-      selector={(state) => ({
-        canSubmit: state.canSubmit,
-        isSubmitting: state.isSubmitting,
-        message: state.values.message,
-      })}
-    >
-      {({ canSubmit, isSubmitting, message }) => (
-        <form.Field name="message">
-          {(field) => (
-            <ChatComposer
-              canSubmit={canSubmit}
-              isStreaming={isStreaming}
-              isSubmitting={isSubmitting}
-              message={String(message)}
-              onBlur={() => field.handleBlur()}
-              onChange={field.handleChange}
-              onResumeRequest={onResumeRequest}
-              onStop={onStop}
-              onSubmit={onSubmit}
-              onVoice={onVoice}
-              onVoiceIntent={onVoiceIntent}
-              textareaRef={textareaRef}
-              voiceButtonRef={voiceButtonRef}
-              voiceDisabled={voiceDisabled}
-              voiceResting={voiceResting}
-            />
-          )}
-        </form.Field>
-      )}
-    </form.Subscribe>
+    <ChatComposer
+      isStreaming={isStreaming}
+      message={message}
+      onChange={setMessage}
+      onResumeRequest={onResumeRequest}
+      onStop={onStop}
+      onSubmit={onSubmit}
+      onVoice={onVoice}
+      onVoiceIntent={onVoiceIntent}
+      textareaRef={textareaRef}
+      voiceButtonRef={voiceButtonRef}
+      voiceDisabled={voiceDisabled}
+      voiceResting={voiceResting}
+    />
   );
 }
