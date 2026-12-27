@@ -42,7 +42,29 @@ function MarkdownCode({ children, className, node: _node, ...props }: ComponentP
 
 const components = { code: MarkdownCode };
 
+// The cached welcome is usually ordinary paragraphs. Keep the same nodes through
+// hydration instead of replacing them when the Markdown chunk finishes loading.
+// Be conservative: even potential Markdown and GFM autolinks go through Streamdown.
+function plainParagraphs(text: string) {
+  const paragraphs = text.split(/\n{2,}/);
+  return paragraphs.every(
+    (part) => /^\p{L}[\p{L}\p{M}\p{N} .,!?;:’‘'"“”()…–\u2014-]*$/u.test(part) && !/\bwww\./i.test(part),
+  )
+    ? paragraphs
+    : null;
+}
+
 export function ChatMarkdown({ isAnimating, text }: { isAnimating: boolean; text: string }) {
+  const paragraphs = isAnimating ? null : plainParagraphs(text);
+  if (paragraphs) {
+    return (
+      <div className="space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+        {paragraphs.map((paragraph, index) => (
+          <p key={index}>{paragraph}</p>
+        ))}
+      </div>
+    );
+  }
   return (
     <Suspense fallback={<MarkdownFallback text={text} />}>
       <Streamdown components={components} isAnimating={isAnimating} linkSafety={linkSafety}>
