@@ -59,7 +59,7 @@ function replyLength(message: UIMessage | undefined) {
   return message.parts.reduce((total, part) => (part.type === "text" ? total + part.text.length : total), 0);
 }
 
-function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlySet<string>) {
+function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlyMap<string, UIMessage | undefined>) {
   if (!withdrawn.size) return messages;
   return messages.filter((message) => {
     const question = replyTo(message);
@@ -80,8 +80,9 @@ export function ChatConversation({
   // State, not a ref like `stoppedLengthRef` below, because the transcript has to re-render.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
   // ChatPage remounts this component when the active conversation changes.
-  const withdrawnIdsRef = useRef(new Set<string>());
-  const deliveredIdsRef = useRef(new Set<string>());
+  // Keep the user message for a late receipt. Empty replies only need an ID.
+  const withdrawnRef = useRef(new Map<string, UIMessage | undefined>());
+  const receiptByQuestionRef = useRef(new Map<string, string>());
   // Once a message has appeared on the server, a later omission is authoritative.
   // Local sends and retries can still be in flight when the snapshot is taken.
   const storedIdsRef = useRef<Set<string> | null>(null);
@@ -231,18 +232,22 @@ export function ChatConversation({
     // Same "nothing yet" test as the server, but the server judges later: words written after the click
     // that never reached us make it keep its copy, as when the abort never reaches it at all.
     const question = last?.role === "assistant" ? visibleMessages.at(-2) : last;
-    const delivered = question?.role === "user" && deliveredIdsRef.current.has(question.id);
-    const answered = delivered || (last?.role === "assistant" && hasRenderableMessageContent(last));
-    if (!delivered && last?.role === "assistant") setStoppedReplyIds((ids) => new Set(ids).add(last.id));
+    const receiptId = question?.role === "user" ? receiptByQuestionRef.current.get(question.id) : undefined;
+    const answered = last?.role === "assistant" && hasRenderableMessageContent(last);
+    if (last?.role === "assistant" && last.id !== receiptId) setStoppedReplyIds((ids) => new Set(ids).add(last.id));
     // Mark the turn before stop can settle the stream and release a deferred transcript.
-    const withdrawn = withdrawnIdsRef.current;
+    const withdrawn = withdrawnRef.current;
     if (!answered && question?.role === "user") {
-      withdrawn.add(question.id);
-      if (last?.role === "assistant") withdrawn.add(last.id);
+      if (!receiptId) withdrawn.set(question.id, question);
+      // A receipt for an earlier attempt doesn't belong to the empty retry.
+      if (last?.role === "assistant" && last.id !== receiptId) withdrawn.set(last.id, undefined);
     }
     void Promise.resolve(stop?.()).then(() => {
-      if (answered || question?.role !== "user" || deliveredIdsRef.current.has(question.id)) return;
-      setMessages((current) => withoutWithdrawnTurns(current, withdrawn));
+      if (answered || question?.role !== "user") return;
+      if (withdrawn.has(question.id) || (last?.role === "assistant" && withdrawn.has(last.id))) {
+        setMessages((current) => withoutWithdrawnTurns(current, withdrawn));
+      }
+      if (!withdrawn.has(question.id)) return;
       composerRef.current?.restore(getTextFromMessage(question), question.id);
     });
   };
@@ -360,15 +365,18 @@ export function ChatConversation({
       }
       const saved = parseSerializedMessages(state.serializedMessages);
       const stored = storedIds();
+      const restoredQuestions = new Map<string, UIMessage>();
       for (const message of saved) {
         stored.add(message.id);
         const question = replyTo(message);
         if (!question || !confirmsDelivery(message)) continue;
         // A receipt can race Stop in either order. The contact was delivered
         // even if this tab never saw the first chunk.
-        deliveredIdsRef.current.add(question);
-        withdrawnIdsRef.current.delete(question);
-        withdrawnIdsRef.current.delete(message.id);
+        receiptByQuestionRef.current.set(question, message.id);
+        const withdrawnQuestion = withdrawnRef.current.get(question);
+        if (withdrawnQuestion) restoredQuestions.set(question, withdrawnQuestion);
+        withdrawnRef.current.delete(question);
+        withdrawnRef.current.delete(message.id);
         composerRef.current?.confirmDelivery(question);
         setStoppedReplyIds((ids) => {
           if (!ids.has(message.id)) return ids;
@@ -392,7 +400,9 @@ export function ChatConversation({
               // if this tab disconnected before receiving them.
               if (!isComplete(message) && !confirmsDelivery(message)) continue;
               const question =
-                current.find(({ id }) => id === parent) ?? initialMessages.find(({ id }) => id === parent);
+                current.find(({ id }) => id === parent) ??
+                restoredQuestions.get(parent) ??
+                initialMessages.find(({ id }) => id === parent);
               if (question?.role === "user") merged.set(parent, question);
             }
             merged.set(message.id, message);
@@ -400,7 +410,7 @@ export function ChatConversation({
           for (const message of current) {
             if (!stored.has(message.id) && !merged.has(message.id)) merged.set(message.id, message);
           }
-          return withoutWithdrawnTurns([...merged.values()], withdrawnIdsRef.current);
+          return withoutWithdrawnTurns([...merged.values()], withdrawnRef.current);
         },
         { savedTranscript: saved },
       );

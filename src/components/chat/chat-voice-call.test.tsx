@@ -581,9 +581,16 @@ describe("voice call", () => {
     },
   );
 
-  it.each(["before", "after"])(
-    "keeps a sent receipt arriving %s Stop and retains the visitor's next draft",
-    async (order) => {
+  it.each([
+    { order: "before", retry: false, missingQuestion: false },
+    { order: "after", retry: false, missingQuestion: false },
+    { order: "before", retry: true, missingQuestion: false },
+    { order: "after", retry: true, missingQuestion: true },
+    { order: "before", retry: true, missingQuestion: true },
+    { order: "after", retry: false, missingQuestion: true },
+  ])(
+    "keeps a sent receipt arriving $order Stop and the next draft (retry: $retry, missing question: $missingQuestion)",
+    async ({ order, retry, missingQuestion }) => {
       const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
       const receipt: UIMessage = {
         id: "receipt",
@@ -599,7 +606,7 @@ describe("voice call", () => {
           },
         ],
       };
-      const saved = [intro, voice, question, receipt];
+      const saved = [intro, voice, ...(missingQuestion ? [] : [question]), receipt];
       let release = () => {};
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -611,7 +618,11 @@ describe("voice call", () => {
       const { rerender } = renderChat();
       await connect();
       fireEvent.click(screen.getByRole("button", { name: "End call" }));
-      chat.messages = [intro, question, { ...receipt, parts: [], metadata: undefined }];
+      chat.messages = [
+        intro,
+        question,
+        { ...receipt, id: retry ? "empty-retry" : receipt.id, parts: [], metadata: undefined },
+      ];
       chat.status = "streaming";
       rerender();
       fireEvent.change(screen.getByRole("textbox"), { target: { value: "Next draft" } });
@@ -622,13 +633,19 @@ describe("voice call", () => {
       fireEvent.click(screen.getByRole("button", { name: "Stop" }));
       if (order === "after") {
         await waitFor(() => expect(screen.getByDisplayValue(/What does he build/)).toBeTruthy());
+        // The real engine applies the undo immediately, before the receipt
+        // changes which messages are marked withdrawn.
+        const [undo] = chat.setMessages.mock.calls[0]!;
+        chat.messages = undo(chat.messages);
+        expect(chat.messages).toEqual([intro]);
+        chat.setMessages.mockClear();
         release();
       }
       await waitFor(() =>
         expect(chat.setMessages.mock.calls.some(([, options]) => options?.savedTranscript)).toBe(true),
       );
       const merged = chat.setMessages.mock.calls.reduce((messages, [apply]) => apply(messages), chat.messages);
-      expect(merged).toEqual(saved);
+      expect(merged).toEqual([intro, voice, question, receipt]);
       expect(screen.getByDisplayValue("Next draft")).toBeTruthy();
     },
   );
