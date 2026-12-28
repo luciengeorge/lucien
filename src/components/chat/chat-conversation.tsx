@@ -1,4 +1,5 @@
 import type { ChatConversationState } from "#/lib/chat-types";
+import type { UIMessage } from "ai";
 
 import {
   MessageScroller,
@@ -47,6 +48,11 @@ const VOICE_RESTING_QUERY_KEY = ["voice-resting"];
 const loadVoiceCall = () => import("./chat-voice-call");
 const ChatVoiceCall = lazy(loadVoiceCall);
 
+function replyLength(message: UIMessage | undefined) {
+  if (message?.role !== "assistant") return 0;
+  return message.parts.reduce((total, part) => (part.type === "text" ? total + part.text.length : total), 0);
+}
+
 export function ChatConversation({
   chatState,
   onConversationChange,
@@ -57,11 +63,11 @@ export function ChatConversation({
   const { capture } = useAnalytics();
   const [poofSignals] = useState(createPoofSignals);
   // Replies the visitor stopped, by id: they stay marked as stopped and never read as generating again.
-  // State, not a ref like `stopRequestedRef` below, because the transcript has to re-render.
+  // State, not a ref like `stoppedLengthRef` below, because the transcript has to re-render.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeTurnRef = useRef<string | undefined>(undefined);
   // A stopped reply settles to "ready" like a finished one; this keeps it out of the completion metrics.
-  const stopRequestedRef = useRef(false);
+  const stoppedLengthRef = useRef<number | null>(null);
   const initialMessages = useMemo(
     () => parseSerializedMessages(chatState.serializedMessages),
     [chatState.serializedMessages],
@@ -122,6 +128,8 @@ export function ChatConversation({
     // A bootstrapped intro, resumed history or a voice transcript is not a new text reply.
     if (!id || activeTurnRef.current !== id) return;
     activeTurnRef.current = undefined;
+    const stoppedLength = stoppedLengthRef.current;
+    stoppedLengthRef.current = null;
     if (status === "error") {
       capture(AnalyticsEvent.chatResponseFailed, {
         visible_message_count: visibleMessages.length,
@@ -129,27 +137,21 @@ export function ChatConversation({
       return;
     }
 
-    const last = visibleMessages.at(-1);
-    const newReply = last?.role === "assistant" ? last : undefined;
-    const responseTextLength = (newReply?.parts ?? []).reduce((total, part) => {
-      if (part.type !== "text") return total;
-      return total + part.text.length;
-    }, 0);
-
-    // Checked before the "nothing new" return: a stop while "Thinking…" shows has no reply at all.
-    if (stopRequestedRef.current) {
-      stopRequestedRef.current = false;
+    // An unanswered question may already have been withdrawn by the time the
+    // stream settles. Use the length at Stop, even when it was zero.
+    if (stoppedLength !== null) {
       capture(AnalyticsEvent.chatResponseStopped, {
-        response_length: responseTextLength,
+        response_length: stoppedLength,
         visible_message_count: visibleMessages.length,
       });
       return;
     }
 
-    if (!newReply) return;
+    const newReply = visibleMessages.at(-1);
+    if (newReply?.role !== "assistant") return;
 
     capture(AnalyticsEvent.chatResponseCompleted, {
-      response_length: responseTextLength,
+      response_length: replyLength(newReply),
       visible_message_count: visibleMessages.length,
     });
 
@@ -179,7 +181,7 @@ export function ChatConversation({
   }, [isReady, queuedMessage, sendMessage, chatState.conversation?.id]);
 
   const sendOrQueue = async (text: string) => {
-    stopRequestedRef.current = false;
+    stoppedLengthRef.current = null;
     if (!isReady || !sendMessage) {
       start();
       setQueuedMessage(text);
@@ -197,8 +199,8 @@ export function ChatConversation({
       setQueuedMessage(null);
       return;
     }
-    stopRequestedRef.current = true;
     const last = visibleMessages.at(-1);
+    stoppedLengthRef.current = replyLength(last);
     if (last?.role === "assistant") setStoppedReplyIds((ids) => new Set(ids).add(last.id));
     // Stopped before any answer: the visitor most likely sent too early or wants to rephrase, so the
     // question comes back to the composer (undo send). The server withdraws its stored copy too.
@@ -331,8 +333,11 @@ export function ChatConversation({
       const before = new Set(visibleMessages.map((message) => message.id));
       setMessages((current) => {
         const newer = current.filter((message) => !before.has(message.id));
-        const local = new Set(newer.map((message) => message.id));
-        return [...saved.filter((message) => !local.has(message.id)), ...newer];
+        // Updating an existing Map key keeps its position. A saved answer can
+        // arrive before its first stream chunk, so keep its question ahead of it.
+        const merged = new Map(saved.map((message) => [message.id, message]));
+        for (const message of newer) merged.set(message.id, message);
+        return [...merged.values()];
       });
     });
   };

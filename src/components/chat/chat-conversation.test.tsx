@@ -141,6 +141,19 @@ describe("ChatConversation reply analytics", () => {
     expect(capturedEvents()).not.toContain("chat_response_completed");
   });
 
+  it("reports zero received text after undo removes the question and reveals an older answer", async () => {
+    chat.messages = [partialReply, user];
+    chat.status = "submitted";
+    const { rerender } = renderConversation();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+    chat.messages = [partialReply];
+    chat.status = "ready";
+    rerender();
+    expect(capture).toHaveBeenCalledWith("chat_response_stopped", { response_length: 0, visible_message_count: 1 });
+    expect(capturedEvents()).not.toContain("chat_response_completed");
+  });
+
   /* The common case: the visitor stops while "Thinking…" shows, before any text. */
   it("records a stop before the first word, with nothing received", () => {
     chat.messages = [user];

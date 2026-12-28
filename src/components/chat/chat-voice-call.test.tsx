@@ -504,6 +504,30 @@ describe("voice call", () => {
     await waitFor(() => expect(screen.queryByText("Saving your call…")).toBeNull());
   });
 
+  it("keeps a saved answer after its question when the text stream is still catching up", async () => {
+    const voice: UIMessage = {
+      id: "voice",
+      role: "user",
+      metadata: { callId: "call-1", channel: "voice" },
+      parts: [{ type: "text", text: "Hello" }],
+    };
+    const question: UIMessage = { id: "typed", role: "user", parts: [{ type: "text", text: "What's next?" }] };
+    const answer: UIMessage = { id: "answer", role: "assistant", parts: [{ type: "text", text: "Here it is" }] };
+    const saved = [intro, voice, question, answer];
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: saved.map((message) => JSON.stringify(message)),
+    });
+    renderChat();
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce(), { timeout: 4000 });
+    const update = chat.setMessages.mock.calls[0]![0];
+    expect(update([intro, question])).toEqual(saved);
+    const streaming = { ...answer, parts: [{ type: "text", text: "Here" }] };
+    expect(update([intro, question, streaming])).toEqual([intro, voice, question, streaming]);
+  });
+
   it("switches the chat to the call's conversation when it is a different one", async () => {
     const other = { ...conversation, id: "conv-2" };
     const said: UIMessage = {
