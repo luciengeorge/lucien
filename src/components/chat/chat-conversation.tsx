@@ -327,16 +327,19 @@ export function ChatConversation({
         });
         return;
       }
-      // Text can arrive while the webhook is saving the call. Keep the latest
-      // local copies of those messages, including any streaming reply.
       const saved = parseSerializedMessages(state.serializedMessages);
       const before = new Set(visibleMessages.map((message) => message.id));
-      setMessages((current) => {
-        const newer = current.filter((message) => !before.has(message.id));
-        // Updating an existing Map key keeps its position. A saved answer can
-        // arrive before its first stream chunk, so keep its question ahead of it.
+      setMessages((current, liveStatus) => {
+        // Only a reply still streaming can safely supersede its saved copy.
+        // On disconnect the server may already have the full answer.
+        const last = current.at(-1);
+        const streamingId = liveStatus === "streaming" && last?.role === "assistant" ? last.id : undefined;
         const merged = new Map(saved.map((message) => [message.id, message]));
-        for (const message of newer) merged.set(message.id, message);
+        for (const message of current) {
+          if (before.has(message.id)) continue;
+          // Map keeps saved questions ahead of answers and appends unsaved turns.
+          if (!merged.has(message.id) || message.id === streamingId) merged.set(message.id, message);
+        }
         return [...merged.values()];
       });
     });

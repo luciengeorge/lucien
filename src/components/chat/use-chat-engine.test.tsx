@@ -24,6 +24,7 @@ it("keeps the transcript readable and waits for both the SDK and the session bef
   act(() => result.current.start());
   expect(request).not.toHaveBeenCalled();
   rerender({ id: "existing" });
+  const delayedUpdate = result.current.setMessages;
   await waitFor(() => expect(result.current.sendMessage).toBeDefined());
   await act(async () => {
     await result.current.sendMessage!({ text: "question" });
@@ -37,6 +38,9 @@ it("keeps the transcript readable and waits for both the SDK and the session bef
   expect(rateLimited).toHaveBeenCalledOnce();
   expect(result.current.status).toBe("error");
   expect(result.current.messages).toHaveLength(2);
+  const merge = vi.fn((messages: UIMessage[]) => messages);
+  act(() => delayedUpdate(merge));
+  expect(merge).toHaveBeenCalledWith(result.current.messages, "error");
   act(() => result.current.clearError?.());
   expect(result.current.status).toBe("ready");
 });

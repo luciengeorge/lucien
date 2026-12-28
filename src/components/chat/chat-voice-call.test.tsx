@@ -495,8 +495,8 @@ describe("voice call", () => {
     await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce(), { timeout: 4000 });
     const update = chat.setMessages.mock.calls[0]![0];
     const question = { ...said, id: "typed", metadata: undefined };
-    expect(update([intro])).toEqual([intro, said]);
-    expect(update([intro, question])).toEqual([intro, said, question]);
+    expect(update([intro], "ready")).toEqual([intro, said]);
+    expect(update([intro, question], "submitted")).toEqual([intro, said, question]);
     expect(getConversation).toHaveBeenCalledTimes(2);
     expect(getConversation).toHaveBeenCalledWith({ data: { conversationId: "conv-1" } });
     // Read-only: a blip must never start a fresh conversation and move the visitor onto it.
@@ -523,9 +523,14 @@ describe("voice call", () => {
     fireEvent.click(screen.getByRole("button", { name: "End call" }));
     await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce(), { timeout: 4000 });
     const update = chat.setMessages.mock.calls[0]![0];
-    expect(update([intro, question])).toEqual(saved);
+    expect(update([intro, question], "submitted")).toEqual(saved);
     const streaming = { ...answer, parts: [{ type: "text", text: "Here" }] };
-    expect(update([intro, question, streaming])).toEqual([intro, voice, question, streaming]);
+    const local = [intro, question, streaming];
+    expect(update(local, "streaming")).toEqual([intro, voice, question, streaming]);
+    expect(update(local, "error")).toEqual(saved);
+    expect(update(local, "ready")).toEqual(saved);
+    const followUp = { ...question, id: "follow-up" };
+    expect(update([...local, followUp], "submitted")).toEqual([...saved, followUp]);
   });
 
   it("switches the chat to the call's conversation when it is a different one", async () => {

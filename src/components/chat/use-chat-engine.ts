@@ -3,6 +3,7 @@ import type { UIMessage } from "ai";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
+import type { ChatStatus } from "./chat.types";
 
 let loading: Promise<typeof import("./chat-engine")> | undefined;
 function loadEngine() {
@@ -53,10 +54,13 @@ export function useChatEngine(id: string | undefined, initial: UIMessage[], onRa
     latest.current = { id, chat, history };
   }, [id, chat, history]);
 
-  function setMessages(next: UIMessage[] | ((messages: UIMessage[]) => UIMessage[])) {
+  function setMessages(next: UIMessage[] | ((messages: UIMessage[], status: ChatStatus) => UIMessage[])) {
     const current = latest.current;
     if (!id || current.id !== id) return;
-    const value = typeof next === "function" ? next(current.chat?.messages ?? current.history) : next;
+    const value =
+      typeof next === "function"
+        ? next(current.chat?.messages ?? current.history, current.chat?.status ?? "ready")
+        : next;
     if (current.chat) current.chat.messages = value;
     else setTranscript({ id, messages: value });
   }
