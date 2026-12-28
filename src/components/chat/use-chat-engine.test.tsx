@@ -273,3 +273,39 @@ it.each(["sent", "failed"])("keeps a saved contact result with unchanged reply t
   expect(result.current.messages.at(-1)?.parts).toEqual(saved.parts);
   expect(result.current.status).toBe(status === "sent" ? "ready" : "error");
 });
+
+it.each([true, false])("scopes earlier delivery confirmations to the retried question (same: %s)", async (same) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("offline", { status: 503 })),
+  );
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const delivery: UIMessage = {
+    id: "first",
+    role: "assistant",
+    metadata: { replyTo: same ? question.id : "other", complete: false },
+    parts: [
+      {
+        type: "tool-contact_lucien",
+        toolCallId: "c1",
+        input: {},
+        state: "output-available",
+        output: { status: "sent" },
+      },
+    ],
+  };
+  const retry = { ...intro, id: "retry", metadata: { replyTo: question.id, complete: false } };
+  act(() => result.current.setMessages([intro, question, retry]));
+  const transcript = [intro, question, delivery, retry];
+  act(() => result.current.setMessages(transcript, { savedTranscript: transcript }));
+  expect(result.current.status).toBe(same ? "ready" : "error");
+  expect(result.current.messages).toEqual(same ? [intro, question, delivery] : [intro, delivery, question, retry]);
+  act(() => result.current.setMessages(transcript, { savedTranscript: transcript }));
+  expect(result.current.messages).toEqual(same ? [intro, question, delivery] : [intro, delivery, question, retry]);
+});

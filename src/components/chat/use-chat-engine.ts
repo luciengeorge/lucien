@@ -22,17 +22,23 @@ function isComplete({ metadata }: UIMessage) {
   return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
 }
 
+function confirmsDelivery(message: UIMessage) {
+  return message.role === "assistant" && message.parts.some((part) => getContactSubmissionStatus([part]) === "sent");
+}
+
 // The completed stream can be newer than the saved transcript. Only collapse
 // responses explicitly tied to the same question, never adjacent voice turns.
 function keepCompletedReplies(merged: UIMessage[], local: UIMessage[]) {
   const winners = new Map<string, string>();
+  const deliveries = new Map<string, string>();
   for (const message of [...merged, ...local]) {
     const question = replyTo(message);
     if (question && isComplete(message)) winners.set(question, message.id);
+    if (question && confirmsDelivery(message)) deliveries.set(question, message.id);
   }
   return merged.filter((message) => {
     const question = replyTo(message);
-    const winner = question && winners.get(question);
+    const winner = question && (deliveries.get(question) ?? winners.get(question));
     return !winner || winner === message.id;
   });
 }
@@ -83,11 +89,17 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   // A retry gets a new response ID. Prefer its completed reply, but keep
   // a previous attempt that finished on the server after a disconnect.
   const completed = replies.filter(isComplete);
-  const recovered = completed.find(({ id }) => id === partial?.id) ?? completed.at(-1);
+  // A delivery can succeed before the final text or even the first response
+  // reaches this tab. Retrying that question would submit it a second time.
+  const delivered = replies.find(confirmsDelivery) ?? (partial && confirmsDelivery(partial) ? partial : undefined);
+  const recovered = delivered ?? completed.find(({ id }) => id === partial?.id) ?? completed.at(-1);
   const replyIds = new Set(replies.map(({ id }) => id));
   if (partial) replyIds.add(partial.id);
   if (recovered) {
-    engine.messages = merged.filter(({ id }) => id === recovered.id || !replyIds.has(id));
+    const answer = delivered && partial?.id === delivered.id ? mergePartial(partial, delivered) : recovered;
+    engine.messages = merged
+      .filter(({ id }) => id === recovered.id || !replyIds.has(id))
+      .map((message) => (message.id === recovered.id ? answer : message));
     engine.clearError();
     return;
   }
@@ -101,8 +113,6 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
     : replies.at(-1);
   const others = merged.filter(({ id }) => id !== question.id && !replyIds.has(id));
   engine.messages = [...others, question, ...(retryReply ? [retryReply] : [])];
-  // Retrying a confirmed delivery would send the visitor's message twice.
-  if (retryReply && getContactSubmissionStatus(retryReply.parts) === "sent") engine.clearError();
 }
 
 let loading: Promise<typeof import("./chat-engine")> | undefined;
