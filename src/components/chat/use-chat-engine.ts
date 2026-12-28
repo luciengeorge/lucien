@@ -56,29 +56,28 @@ function mergePartial(local: UIMessage, saved: UIMessage | undefined) {
   return { ...base, parts: [...parts, ...results.values()] };
 }
 
-// A disconnect can leave a receipt without the final replyTo metadata.
-// Capture its question before any voice turns can come between them.
-function linkLocalReceipts(messages: UIMessage[]): UIMessage[] {
+// Existing streams may have started before the server sent replyTo on start.
+// Record the link while the failed reply still follows its own question.
+function linkLocalReplies(messages: UIMessage[], failed: boolean) {
   return messages.map((reply, index) => {
     const question = messages[index - 1];
-    if (question?.role !== "user" || replyTo(reply) || !confirmsDelivery(reply)) return reply;
+    if (reply.role !== "assistant" || question?.role !== "user" || replyTo(reply)) return reply;
+    if (!(failed && index === messages.length - 1) && !confirmsDelivery(reply)) return reply;
     const metadata = typeof reply.metadata === "object" ? reply.metadata : {};
     return { ...reply, metadata: { ...metadata, replyTo: question.id } };
   });
 }
 
-function reconcileLocalReplies(merged: UIMessage[], local: UIMessage[], saved: UIMessage[], failed: boolean) {
+function reconcileLocalReplies(merged: UIMessage[], local: UIMessage[], saved: UIMessage[]) {
   const savedIds = new Set(saved.map(({ id }) => id));
   const visibleIds = new Set(merged.map(({ id }) => id));
   const questions = new Map(local.filter((m) => m.role === "user").map((m) => [m.id, m]));
   const parents = new Map<string, UIMessage>();
-  for (const [index, reply] of local.entries()) {
-    if (reply.role !== "assistant" || savedIds.has(reply.id)) continue;
+  for (const reply of local) {
     const parent = replyTo(reply);
-    const failedTail = failed && index === local.length - 1;
-    if (!parent && !failedTail) continue;
-    const question = parent ? questions.get(parent) : local[index - 1];
-    if (question?.role === "user" && !visibleIds.has(question.id)) parents.set(reply.id, question);
+    if (!parent || savedIds.has(reply.id) || visibleIds.has(parent)) continue;
+    const question = questions.get(parent);
+    if (question) parents.set(reply.id, question);
   }
   if (!parents.size) return merged;
   return merged.flatMap((message) => {
@@ -92,8 +91,8 @@ function reconcileLocalReplies(merged: UIMessage[], local: UIMessage[], saved: U
 }
 
 function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
-  const local = linkLocalReceipts(engine.messages);
-  const merged = reconcileLocalReplies(applyUpdate(update, local), local, saved, engine.status === "error");
+  const local = linkLocalReplies(engine.messages, engine.status === "error");
+  const merged = reconcileLocalReplies(applyUpdate(update, local), local, saved);
   if (engine.status !== "error") {
     engine.messages = keepCompletedReplies(merged, local);
     return;

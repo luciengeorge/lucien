@@ -194,6 +194,8 @@ export const Route = createFileRoute("/api/chat/")({
         return result.toUIMessageStreamResponse({
           generateMessageId: generateId,
           messageMetadata: ({ part }) => {
+            // A disconnect can prevent the finish event from ever reaching the tab.
+            if (part.type === "start") return { replyTo: message.id, complete: false };
             if (part.type !== "finish" || part.finishReason !== "stop") return undefined;
             // A voice snapshot can predate persistence of a successful retry.
             return { replyTo: message.id, complete: true, ...(mood ? { mood } : {}) };

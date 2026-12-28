@@ -266,6 +266,46 @@ it.each(["partial", "sent", "complete"])(
   },
 );
 
+it("drops a disconnected partial after another send moves it away from the failed tail", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("offline", { status: 503 })),
+  );
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const partial: UIMessage = { ...intro, id: "partial", parts: [{ type: "text", text: "Unfinished" }] };
+  act(() => result.current.setMessages([intro, question, partial]));
+  const voice: UIMessage = {
+    id: "voice",
+    role: "user",
+    metadata: { channel: "voice" },
+    parts: [{ type: "text", text: "Next topic" }],
+  };
+  const first = [intro, question, voice];
+  act(() => result.current.setMessages([...first, partial], { savedTranscript: first }));
+  expect(result.current.status).toBe("error");
+  await act(async () => {
+    result.current.clearError?.();
+    await result.current.sendMessage!({ text: "another question" });
+  });
+  const next = result.current.messages.at(-1)!;
+  expect(next.id).not.toBe(question.id);
+  const second = [intro, voice];
+  act(() =>
+    result.current.setMessages(
+      (current) => [...second, ...current.filter((m) => m.id === partial.id || m.id === next.id)],
+      { savedTranscript: second },
+    ),
+  );
+  expect(result.current.messages).toEqual([...second, next]);
+  expect(result.current.status).toBe("error");
+});
+
 it("retries a server-only partial answer without orphaning it or dropping another tab's reply", async () => {
   const request = vi.fn(async (_url: unknown, _options: RequestInit) => new Response("offline", { status: 503 }));
   vi.stubGlobal("fetch", request);
