@@ -39,7 +39,7 @@ import {
   VoiceEndButton,
 } from "./chat-voice-screen";
 import { isVoiceEnabled, releaseUnusedCall, requestVoiceCall, waitForConversation } from "./chat-voice-start";
-import { buildVoiceContext, waitForVoiceTranscript } from "./chat-voice.utils";
+import { buildVoiceContext, isVoiceMessage, waitForVoiceTranscript } from "./chat-voice.utils";
 import { entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
 import { createPoofSignals, PoofSignalsContext } from "./poof-signals";
 import { useChatEngine, warmChatEngine } from "./use-chat-engine";
@@ -51,6 +51,22 @@ const ChatVoiceCall = lazy(loadVoiceCall);
 function replyLength(message: UIMessage | undefined) {
   if (message?.role !== "assistant") return 0;
   return message.parts.reduce((total, part) => (part.type === "text" ? total + part.text.length : total), 0);
+}
+
+function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlySet<string>) {
+  if (!withdrawn.size) return messages;
+  return messages.filter((message, index) => {
+    if (withdrawn.has(message.id)) return false;
+    // The server can finish a reply before its first chunk reaches this tab.
+    // Keep that reply with its withdrawn question, without hiding voice turns.
+    const previous = messages[index - 1];
+    return !(
+      previous?.role === "user" &&
+      withdrawn.has(previous.id) &&
+      message.role === "assistant" &&
+      !isVoiceMessage(message)
+    );
+  });
 }
 
 export function ChatConversation({
@@ -65,6 +81,8 @@ export function ChatConversation({
   // Replies the visitor stopped, by id: they stay marked as stopped and never read as generating again.
   // State, not a ref like `stoppedLengthRef` below, because the transcript has to re-render.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
+  // ChatPage remounts this component when the active conversation changes.
+  const withdrawnIdsRef = useRef(new Set<string>());
   const activeTurnRef = useRef<string | undefined>(undefined);
   // A stopped reply settles to "ready" like a finished one; this keeps it out of the completion metrics.
   const stoppedLengthRef = useRef<number | null>(null);
@@ -208,10 +226,15 @@ export function ChatConversation({
     // that never reached us make it keep its copy, as when the abort never reaches it at all.
     const question = last?.role === "assistant" ? visibleMessages.at(-2) : last;
     const answered = last?.role === "assistant" && hasRenderableMessageContent(last);
+    // Mark the turn before stop can settle the stream and release a deferred transcript.
+    const withdrawn = withdrawnIdsRef.current;
+    if (!answered && question?.role === "user") {
+      withdrawn.add(question.id);
+      if (last?.role === "assistant") withdrawn.add(last.id);
+    }
     void Promise.resolve(stop?.()).then(() => {
       if (answered || question?.role !== "user") return;
-      const withdrawn = new Set([question.id, last?.id]);
-      setMessages((current) => current.filter((message) => !withdrawn.has(message.id)));
+      setMessages((current) => withoutWithdrawnTurns(current, withdrawn));
       composerRef.current?.restore(getTextFromMessage(question));
     });
   };
@@ -336,7 +359,7 @@ export function ChatConversation({
         for (const message of current) {
           if (!before.has(message.id) && !merged.has(message.id)) merged.set(message.id, message);
         }
-        return [...merged.values()];
+        return withoutWithdrawnTurns([...merged.values()], withdrawnIdsRef.current);
       }, "after-stream");
     });
   };

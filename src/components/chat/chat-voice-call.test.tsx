@@ -129,15 +129,17 @@ const granted = {
 };
 
 function renderChat(onConversationChange = vi.fn(), { voiceResting = false, withConversation = true } = {}) {
-  const { unmount } = render(
-    <QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient();
+  const ui = () => (
+    <QueryClientProvider client={client}>
       <ChatConversation
         chatState={{ conversation: withConversation ? conversation : null, serializedMessages: [], voiceResting }}
         onConversationChange={onConversationChange}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onConversationChange, unmount };
+  const { unmount, rerender } = render(ui());
+  return { onConversationChange, unmount, rerender: () => rerender(ui()) };
 }
 
 async function startCall() {
@@ -531,6 +533,37 @@ describe("voice call", () => {
     const followUp = { ...question, id: "follow-up" };
     expect(update([...local, followUp])).toEqual([...saved, followUp]);
   });
+
+  it.each(["before", "after"])(
+    "keeps a withdrawn question out when a pending transcript merges %s undo",
+    async (order) => {
+      const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      getConversation.mockImplementation(async () => {
+        await gate;
+        return { conversation, serializedMessages: [intro, voice, question].map((message) => JSON.stringify(message)) };
+      });
+      const { rerender } = renderChat();
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      chat.messages = [intro, question];
+      chat.status = "streaming";
+      rerender();
+      release();
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      const [merge, timing] = chat.setMessages.mock.calls[0]!;
+      expect(timing).toBe("after-stream");
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledTimes(2));
+      const undo = chat.setMessages.mock.calls[1]![0];
+      const messages = order === "before" ? undo(merge(chat.messages)) : merge(undo(chat.messages));
+      expect(messages).toEqual([intro, voice]);
+      expect(screen.getByDisplayValue("What does he build?")).toBeTruthy();
+    },
+  );
 
   it("switches the chat to the call's conversation when it is a different one", async () => {
     const other = { ...conversation, id: "conv-2" };
