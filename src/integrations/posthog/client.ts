@@ -11,7 +11,7 @@ const posthogKey = import.meta.env.VITE_POSTHOG_KEY;
 const posthogHost = import.meta.env.VITE_POSTHOG_HOST;
 export const analyticsEnabled = Boolean(import.meta.env.PROD && posthogKey);
 let identity: { authenticated: boolean; user_id?: string } | undefined;
-const pending: Array<{ event: string; properties: Record<string, unknown> }> = [];
+const pending: Array<{ event: string; properties: Record<string, unknown>; timestamp: Date }> = [];
 
 export function setAnalyticsUser(id: string | undefined) {
   identity = id ? { authenticated: true, user_id: id } : { authenticated: false };
@@ -23,7 +23,7 @@ export function captureEvent(event: string, properties: Record<string, unknown>)
   // Unknown while the first session request is pending. Only a resolved guest is anonymous.
   const entry = { ...properties, ...identity };
   if (instance) instance.capture(event, entry);
-  else if (pending.length < 50) pending.push({ event, properties: entry });
+  else if (pending.length < 50) pending.push({ event, properties: entry, timestamp: new Date() });
 }
 
 export function getPostHog(): PostHog | null {
@@ -66,7 +66,7 @@ export function loadPostHog(): Promise<PostHog | null> {
 
     posthog.register({ app: "lucien", source: "web" });
     instance = posthog;
-    for (const item of pending.splice(0)) posthog.capture(item.event, item.properties);
+    for (const item of pending.splice(0)) posthog.capture(item.event, item.properties, { timestamp: item.timestamp });
     return posthog;
   });
 
