@@ -202,7 +202,7 @@ it("clears a failed turn withdrawn by a stopped retry without restoring its stal
   expect(request).toHaveBeenCalledOnce();
 });
 
-it.each(["partial", "sent"])(
+it.each(["partial", "sent", "complete"])(
   "reconciles an unsaved %s reply when a later snapshot withdraws its question",
   async (status) => {
     const request = vi.fn(async () => new Response("offline", { status: 503 }));
@@ -218,6 +218,7 @@ it.each(["partial", "sent"])(
     const reply: UIMessage = {
       ...intro,
       id: "local-only",
+      ...(status === "complete" ? { metadata: { replyTo: question.id, complete: true } } : {}),
       parts:
         status === "sent"
           ? [
@@ -232,21 +233,34 @@ it.each(["partial", "sent"])(
           : intro.parts,
     };
     act(() => result.current.setMessages([intro, question, reply]));
-    const first = [intro, question];
-    act(() => result.current.setMessages([...first, reply], { savedTranscript: first }));
-    expect(result.current.messages).toEqual([intro, question, reply]);
-    expect(result.current.status).toBe(status === "sent" ? "ready" : "error");
-
     const voice: UIMessage = {
       id: "voice",
       role: "user",
       metadata: { channel: "voice" },
       parts: [{ type: "text", text: "Next topic" }],
     };
+    if (status === "complete") act(() => result.current.clearError?.());
+    const first = [intro, question, voice];
+    const merge = (snapshot: UIMessage[]) => (current: UIMessage[]) => [
+      ...snapshot,
+      ...current.filter(({ id }) => id === reply.id),
+    ];
+    act(() => result.current.setMessages(merge(first), { savedTranscript: first }));
+    expect(result.current.status).toBe(status === "partial" ? "error" : "ready");
+    expect(result.current.messages.map((m) => m.id)).toEqual(
+      status === "partial" ? [intro.id, voice.id, question.id, reply.id] : [intro.id, question.id, voice.id, reply.id],
+    );
+
     const second = [intro, voice];
-    // The voice merge appends the local-only reply. Neither snapshot stored it.
-    act(() => result.current.setMessages([...second, reply], { savedTranscript: second }));
-    expect(result.current.messages).toEqual(status === "sent" ? [...second, question, reply] : second);
+    // Neither snapshot stores the reply. Its new neighbor is a voice turn.
+    act(() => result.current.setMessages(merge(second), { savedTranscript: second }));
+    expect(result.current.messages.map((m) => m.id)).toEqual(
+      status === "partial" ? [intro.id, voice.id] : [intro.id, voice.id, question.id, reply.id],
+    );
+    if (status !== "partial") {
+      expect(result.current.messages.at(-2)).toEqual(question);
+      expect(result.current.messages.at(-1)?.parts).toEqual(reply.parts);
+    }
     expect(result.current.status).toBe("ready");
     expect(request).toHaveBeenCalledOnce();
   },
