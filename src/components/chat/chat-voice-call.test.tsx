@@ -506,6 +506,22 @@ describe("voice call", () => {
     await waitFor(() => expect(screen.queryByText("Saving your call…")).toBeNull());
   });
 
+  it("preserves a retried pre-call question when the transcript predates its first successful write", async () => {
+    chat.messages = [intro, question];
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    const saved = [intro, voice];
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: saved.map((message) => JSON.stringify(message)),
+    });
+    renderChat();
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+    const [merge] = chat.setMessages.mock.calls[0]!;
+    expect(merge([intro, question, answer])).toEqual([...saved, question, answer]);
+  });
+
   it("keeps a saved answer after its question when the text stream is still catching up", async () => {
     const voice: UIMessage = {
       id: "voice",

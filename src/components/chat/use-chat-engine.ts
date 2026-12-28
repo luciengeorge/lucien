@@ -25,15 +25,13 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
     engine.messages = merged;
     return;
   }
-  const recovered = saved.some(
-    ({ id, role, metadata }) =>
-      role === "assistant" &&
-      (id === partial?.id ||
-        (typeof metadata === "object" &&
-          metadata !== null &&
-          "replyTo" in metadata &&
-          metadata.replyTo === question.id)),
-  );
+  // The server also persists interrupted text. An ID match alone only
+  // identifies the turn, it doesn't establish that the answer finished.
+  const recovered = saved.some(({ id, role, metadata }) => {
+    if (role !== "assistant" || !metadata || typeof metadata !== "object") return false;
+    if (!("complete" in metadata) || metadata.complete !== true) return false;
+    return partial ? id === partial.id : "replyTo" in metadata && metadata.replyTo === question.id;
+  });
   if (recovered) {
     engine.messages = merged;
     engine.clearError();

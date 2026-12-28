@@ -60,14 +60,14 @@ function cleanReplyStream(onReply: (reply: string) => Promise<void>) {
 }
 
 /** The mood only shows on the face as the reply arrives, so it is not kept. */
-function sanitizeMessageForPersistence(message: UIMessage, replyTo: string): UIMessage {
+function sanitizeMessageForPersistence(message: UIMessage, replyTo: string, complete: boolean): UIMessage {
   const { mood: _mood, ...metadata } = {
     mood: undefined,
     ...(typeof message.metadata === "object" ? message.metadata : {}),
   };
   return {
     ...message,
-    metadata: { ...metadata, replyTo },
+    metadata: { ...metadata, replyTo, complete },
     parts: message.parts.map((part) => (part.type === "text" ? { ...part, text: stripDashes(part.text) } : part)),
   };
 }
@@ -194,7 +194,7 @@ export const Route = createFileRoute("/api/chat/")({
         return result.toUIMessageStreamResponse({
           generateMessageId: generateId,
           messageMetadata: ({ part }) => (part.type === "finish" && mood ? { mood } : undefined),
-          onFinish: async ({ isAborted, responseMessage }) => {
+          onFinish: async ({ finishReason, isAborted, responseMessage }) => {
             try {
               await userMessageWrite;
               if (!hasRenderableMessageContent(responseMessage)) {
@@ -212,12 +212,15 @@ export const Route = createFileRoute("/api/chat/")({
                 logger.warn("chat response empty persisted-skip", { conversationId: id, requestId });
                 return;
               }
+              // Aborted streams can still yield useful text. Only a normal finish
+              // confirms that a saved answer can replace the visitor's retry.
+              const complete = !isAborted && finishReason === "stop";
               // Belt-and-suspenders: the stream transform already strips dashes from what
               // onFinish receives, but sanitize again before persisting so the stored
               // message stays dash-free even if the stream pipeline changes.
               await fetchAuthMutation(api.conversations.upsertConversationMessage, {
                 conversationId: id,
-                messageJson: JSON.stringify(sanitizeMessageForPersistence(responseMessage, message.id)),
+                messageJson: JSON.stringify(sanitizeMessageForPersistence(responseMessage, message.id, complete)),
                 sessionId,
               });
               logger.info("chat response completed", {

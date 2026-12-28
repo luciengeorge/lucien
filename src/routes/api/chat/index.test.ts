@@ -178,11 +178,20 @@ describe("POST /api/chat", () => {
         parts: [{ text: "hi", type: "text" }],
         role: "assistant",
       };
-      await captured?.({ isAborted: false, isContinuation: false, messages: [], responseMessage });
+      await captured?.({
+        finishReason: "stop",
+        isAborted: false,
+        isContinuation: false,
+        messages: [],
+        responseMessage,
+      });
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify({ ...responseMessage, metadata: { replyTo: validBody.message.id } }),
+        messageJson: JSON.stringify({
+          ...responseMessage,
+          metadata: { replyTo: validBody.message.id, complete: true },
+        }),
         sessionId: "sess-1",
       });
     });
@@ -207,11 +216,20 @@ describe("POST /api/chat", () => {
         parts: [{ text: "Yes - I've sent your message, 2020-2024.", type: "text" }],
         role: "assistant",
       };
-      await captured?.({ isAborted: false, isContinuation: false, messages: [], responseMessage });
+      await captured?.({
+        finishReason: "stop",
+        isAborted: false,
+        isContinuation: false,
+        messages: [],
+        responseMessage,
+      });
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify({ ...sanitizedMessage, metadata: { replyTo: validBody.message.id } }),
+        messageJson: JSON.stringify({
+          ...sanitizedMessage,
+          metadata: { replyTo: validBody.message.id, complete: true },
+        }),
         sessionId: "sess-1",
       });
     });
@@ -274,28 +292,44 @@ describe("POST /api/chat", () => {
       });
     });
 
-    it("keeps the question when a stopped reply had already written something", async () => {
-      let captured: UIMessageStreamOnFinishCallback<UIMessage> | undefined;
-      vi.mocked(streamText, { partial: true }).mockReturnValue({
-        toUIMessageStreamResponse: (options?: { onFinish?: UIMessageStreamOnFinishCallback<UIMessage> }) => {
-          captured = options?.onFinish;
-          return new Response("stream", { status: 200 });
-        },
-      });
+    it.each([
+      { isAborted: true, finishReason: "stop" as const },
+      { isAborted: false, finishReason: "error" as const },
+      { isAborted: false, finishReason: "length" as const },
+      { isAborted: false, finishReason: undefined },
+    ])(
+      "keeps the question and marks interrupted text incomplete ($isAborted, $finishReason)",
+      async ({ isAborted, finishReason }) => {
+        let captured: UIMessageStreamOnFinishCallback<UIMessage> | undefined;
+        vi.mocked(streamText, { partial: true }).mockReturnValue({
+          toUIMessageStreamResponse: (options?: { onFinish?: UIMessageStreamOnFinishCallback<UIMessage> }) => {
+            captured = options?.onFinish;
+            return new Response("stream", { status: 200 });
+          },
+        });
 
-      await invokePost(postRequest(validBody));
-      await captured?.({
-        isAborted: true,
-        isContinuation: false,
-        messages: [],
-        responseMessage: { id: "asst-1", parts: [{ text: "Lucien is", type: "text" }], role: "assistant" },
-      });
+        await invokePost(postRequest(validBody));
+        const responseMessage: UIMessage = {
+          id: "asst-1",
+          parts: [{ text: "Lucien is", type: "text" }],
+          role: "assistant",
+        };
+        await captured?.({ isAborted, finishReason, isContinuation: false, messages: [], responseMessage });
 
-      expect(vi.mocked(fetchAuthMutation)).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ uiMessageId: "m1" }),
-      );
-    });
+        expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
+          conversationId: "conv-123",
+          messageJson: JSON.stringify({
+            ...responseMessage,
+            metadata: { replyTo: validBody.message.id, complete: false },
+          }),
+          sessionId: "sess-1",
+        });
+        expect(vi.mocked(fetchAuthMutation)).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ uiMessageId: "m1" }),
+        );
+      },
+    );
 
     it("keeps the function alive until the turn is saved, since Stop now terminates it on Vercel", async () => {
       // With supportsCancellation, a visitor's Stop terminates the function; only work handed to
@@ -485,6 +519,7 @@ describe("POST /api/chat", () => {
 
       await invokePost(postRequest(validBody));
       await captured?.({
+        finishReason: "stop",
         isAborted: false,
         isContinuation: false,
         messages: [],
@@ -500,7 +535,7 @@ describe("POST /api/chat", () => {
         conversationId: "conv-123",
         messageJson: JSON.stringify({
           id: "asst-1",
-          metadata: { replyTo: validBody.message.id },
+          metadata: { replyTo: validBody.message.id, complete: true },
           parts: [{ text: "Hi there.", type: "text" }],
           role: "assistant",
         }),
