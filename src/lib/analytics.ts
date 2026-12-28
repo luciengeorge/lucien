@@ -1,5 +1,4 @@
-import { getPostHog } from "#/integrations/posthog/client";
-import { authClient } from "#/lib/auth-client";
+import { captureEvent } from "#/integrations/posthog/client";
 import { useCallback } from "react";
 
 export const AnalyticsEvent = {
@@ -33,32 +32,18 @@ type AnalyticsEventName = (typeof AnalyticsEvent)[keyof typeof AnalyticsEvent];
 
 type AnalyticsProperties = Record<string, string | number | boolean | null | undefined>;
 
-function getBaseProperties(userId?: string): AnalyticsProperties {
+function getBaseProperties(): AnalyticsProperties {
   return {
     app: "lucien",
-    authenticated: Boolean(userId),
     path: typeof window === "undefined" ? undefined : window.location.pathname,
     source: "web",
     timestamp: new Date().toISOString(),
-    user_id: userId,
   };
 }
 
 export function useAnalytics() {
-  const { data: session } = authClient.useSession();
-  const userId = session?.user?.id;
-
-  const capture = useCallback(
-    (event: AnalyticsEventName, properties: AnalyticsProperties = {}) => {
-      getPostHog()?.capture(event, {
-        ...getBaseProperties(userId),
-        ...properties,
-      });
-    },
-    [userId],
-  );
-
-  return {
-    capture,
-  };
+  const capture = useCallback((event: AnalyticsEventName, properties: AnalyticsProperties = {}) => {
+    captureEvent(event, { ...getBaseProperties(), ...properties });
+  }, []);
+  return { capture };
 }

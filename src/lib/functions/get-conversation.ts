@@ -1,7 +1,7 @@
 import type { ChatConversationState } from "#/lib/chat-types";
 
 import { fetchAuthQuery } from "#/lib/auth-server";
-import { ConversationIdSchema } from "#/lib/chat-types";
+import { ConversationIdSchema } from "#/lib/chat-request";
 import { getConversationSession } from "#/lib/conversation-session.server";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";

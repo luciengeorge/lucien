@@ -6,7 +6,6 @@ import { GlobalLoading } from "#/components/global-loading";
 import { NotFound } from "#/components/not-found";
 import { SiteNav } from "#/components/site-nav";
 import { Toaster } from "#/components/ui/sonner";
-import { WebMcpTools } from "#/components/webmcp-tools";
 import { useToast } from "#/hooks/use-toast";
 import PostHogInit from "#/integrations/posthog/provider";
 import TanStackQueryDevtools from "#/integrations/tanstack-query/devtools";
@@ -23,7 +22,9 @@ import { HeadContent, Outlet, Scripts, createRootRouteWithContext, useRouterStat
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+
+const WebMcpTools = lazy(async () => ({ default: (await import("#/components/webmcp-tools")).WebMcpTools }));
 
 interface MyRouterContext {
   queryClient: QueryClient;
@@ -159,9 +160,11 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 function RootComponent() {
   // Read the one-shot server toast client-side (after hydration) instead of in
   // beforeLoad, so SSR documents carry no Set-Cookie and stay edge-cacheable.
+  const [webMcp, setWebMcp] = useState(false);
   const [serverToast, setServerToast] = useState<Toast | null>(null);
 
   useEffect(() => {
+    setWebMcp("modelContext" in document);
     let active = true;
     void getToast()
       .then((toast) => {
@@ -177,7 +180,11 @@ function RootComponent() {
 
   return (
     <>
-      <WebMcpTools />
+      {webMcp ? (
+        <Suspense fallback={null}>
+          <WebMcpTools />
+        </Suspense>
+      ) : null}
       <Outlet />
     </>
   );

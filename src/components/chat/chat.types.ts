@@ -1,4 +1,4 @@
-import { useChat } from "@ai-sdk/react";
+import type { useChat } from "@ai-sdk/react";
 
 type ChatState = ReturnType<typeof useChat>;
 

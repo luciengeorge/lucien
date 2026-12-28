@@ -8,8 +8,9 @@ vi.mock("#/lib/analytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("#/lib/analytics")>()),
   useAnalytics: () => ({ capture: vi.fn() }),
 }));
-vi.mock("@ai-sdk/react", () => ({
-  useChat: () => ({
+vi.mock("./use-chat-engine", () => ({
+  warmChatEngine: vi.fn(),
+  useChatEngine: () => ({
     clearError: vi.fn(),
     messages: [],
     regenerate: vi.fn(),

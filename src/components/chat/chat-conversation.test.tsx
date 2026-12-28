@@ -12,14 +12,22 @@ vi.mock("#/lib/analytics", async (importOriginal) => ({
   useAnalytics: () => ({ capture }),
 }));
 
+const engine = { ready: true, start: vi.fn(), send: vi.fn() };
 const chat: {
   messages: UIMessage[];
   setMessages: ReturnType<typeof vi.fn>;
   status: "ready" | "streaming" | "submitted";
   stop: ReturnType<typeof vi.fn>;
 } = { messages: [], setMessages: vi.fn(), status: "ready", stop: vi.fn() };
-vi.mock("@ai-sdk/react", () => ({
-  useChat: () => ({ ...chat, clearError: vi.fn(), regenerate: vi.fn(), sendMessage: vi.fn() }),
+vi.mock("./use-chat-engine", () => ({
+  warmChatEngine: vi.fn(),
+  useChatEngine: () => ({
+    ...chat,
+    clearError: vi.fn(),
+    regenerate: vi.fn(),
+    start: engine.start,
+    sendMessage: engine.ready ? engine.send : undefined,
+  }),
 }));
 
 const resumeOrStartConversation = vi.fn();
@@ -35,6 +43,9 @@ vi.mock("#/lib/functions/start-voice-call", () => ({ startVoiceCall: vi.fn() }))
 afterEach(() => {
   cleanup();
   capture.mockClear();
+  engine.ready = true;
+  engine.start.mockClear();
+  engine.send.mockClear();
   chat.setMessages.mockReset();
   resumeOrStartConversation.mockReset();
 });
@@ -60,6 +71,37 @@ function renderConversation() {
 }
 
 const capturedEvents = () => capture.mock.calls.map(([event]) => event);
+
+function sendWhileLoading() {
+  chat.messages = [];
+  chat.status = "ready";
+  engine.ready = false;
+  const { rerender } = renderConversation();
+  const composer = screen.getByRole("textbox");
+  fireEvent.change(composer, { target: { value: "First question" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(engine.start).toHaveBeenCalledOnce();
+  expect(engine.send).not.toHaveBeenCalled();
+  return { composer, rerender };
+}
+
+it("sends a queued question exactly once when the engine arrives", () => {
+  const { rerender } = sendWhileLoading();
+  engine.ready = true;
+  rerender();
+  rerender();
+  expect(engine.send).toHaveBeenCalledExactlyOnceWith({ text: "First question" });
+});
+
+it("restores a stopped question ahead of the next draft and never sends it", () => {
+  const { composer, rerender } = sendWhileLoading();
+  fireEvent.change(composer, { target: { value: "Second draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  engine.ready = true;
+  rerender();
+  expect(screen.getByDisplayValue(/First question\s+Second draft/)).toBe(composer);
+  expect(engine.send).not.toHaveBeenCalled();
+});
 
 describe("ChatConversation reply analytics", () => {
   it("records a reply that finishes as completed", () => {

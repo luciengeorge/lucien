@@ -1,5 +1,5 @@
 import { fetchAuthMutation } from "#/lib/auth-server";
-import { ConversationIdSchema } from "#/lib/chat-types";
+import { ConversationIdSchema } from "#/lib/chat-request";
 import { formatPromptDate } from "#/lib/chat/system-prompt";
 import { getConversationSession } from "#/lib/conversation-session.server";
 import { getOrCreateCorrelationId } from "#/lib/correlation-id";

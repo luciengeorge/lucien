@@ -2,8 +2,8 @@ import type { Mood } from "#/lib/chat/mood";
 import type { TextStreamPart, ToolSet, UIMessage } from "ai";
 
 import { fetchAuthMutation, fetchAuthQuery } from "#/lib/auth-server";
+import { ChatRequestSchema } from "#/lib/chat-request";
 import {
-  ChatRequestSchema,
   getTextFromMessage,
   hasRenderableMessageContent,
   MAX_HISTORY_MESSAGES,

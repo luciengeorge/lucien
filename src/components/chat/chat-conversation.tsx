@@ -13,9 +13,7 @@ import { getTextFromMessage, hasRenderableMessageContent, parseSerializedMessage
 import { getConversation } from "#/lib/functions/get-conversation";
 import { resumeOrStartConversation, startNewConversation } from "#/lib/functions/start-new-conversation";
 import { checkVoiceResting } from "#/lib/functions/start-voice-call";
-import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { DefaultChatTransport } from "ai";
 import { Fragment, lazy, startTransition, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ChatComposerHandle } from "./chat-composer-block";
@@ -41,8 +39,9 @@ import {
 } from "./chat-voice-screen";
 import { isVoiceEnabled, releaseUnusedCall, requestVoiceCall, waitForConversation } from "./chat-voice-start";
 import { buildVoiceContext, waitForVoiceTranscript } from "./chat-voice.utils";
-import { createRateLimitAwareFetch, entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
+import { entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
 import { createPoofSignals, PoofSignalsContext } from "./poof-signals";
+import { useChatEngine, warmChatEngine } from "./use-chat-engine";
 
 const VOICE_RESTING_QUERY_KEY = ["voice-resting"];
 const loadVoiceCall = () => import("./chat-voice-call");
@@ -97,22 +96,17 @@ export function ChatConversation({
     startConversation({ fresh: false });
   }, [chatState.conversation, startConversation]);
 
-  const { clearError, messages, regenerate, sendMessage, setMessages, status, stop } = useChat({
-    id: chatState.conversation?.id ?? "new-conversation",
-    messages: initialMessages,
-    transport: new DefaultChatTransport({
-      api: "/api/chat",
-      fetch: createRateLimitAwareFetch(fetch, () => capture(AnalyticsEvent.chatRateLimited)),
-      prepareSendMessagesRequest: ({ id, messages }) => ({
-        body: {
-          id,
-          message: messages[messages.length - 1],
-        },
-      }),
-    }),
-  });
-
-  const visibleMessages = messages;
+  const {
+    clearError,
+    messages: visibleMessages,
+    regenerate,
+    sendMessage,
+    setMessages,
+    status,
+    stop,
+    start,
+    failed,
+  } = useChatEngine(chatState.conversation?.id, initialMessages, () => capture(AnalyticsEvent.chatRateLimited));
   const hasVisibleUserMessage = visibleMessages.some((message) => message.role === "user");
   const showIntroPlaceholder = visibleMessages.length === 0;
   const showStarterPrompts = !hasVisibleUserMessage && !showIntroPlaceholder;
@@ -170,19 +164,20 @@ export function ChatConversation({
   }, [conversationStatus]);
   const isStreaming = status === "submitted" || status === "streaming";
   // A message sent before the conversation exists waits here, shown as sent,
-  // and goes out once `useChat` is bound to the real conversation id.
+  // and goes out once the engine is bound to the real conversation id.
   const [queuedMessage, setQueuedMessage] = useState<string | null>(null);
   const isBusy = isStreaming || queuedMessage !== null;
 
   useEffect(() => {
-    if (!isReady || queuedMessage === null) return;
+    if (!isReady || !sendMessage || queuedMessage === null) return;
     setQueuedMessage(null);
     void sendMessage({ text: queuedMessage });
   }, [isReady, queuedMessage, sendMessage]);
 
   const sendOrQueue = async (text: string) => {
     stopRequestedRef.current = false;
-    if (!isReady) {
+    if (!isReady || !sendMessage) {
+      start();
       setQueuedMessage(text);
       return;
     }
@@ -206,7 +201,7 @@ export function ChatConversation({
     // that never reached us make it keep its copy, as when the abort never reaches it at all.
     const question = last?.role === "assistant" ? visibleMessages.at(-2) : last;
     const answered = last?.role === "assistant" && hasRenderableMessageContent(last);
-    void Promise.resolve(stop()).then(() => {
+    void Promise.resolve(stop?.()).then(() => {
       if (answered || question?.role !== "user") return;
       const withdrawn = new Set([question.id, last?.id]);
       setMessages((current) => current.filter((message) => !withdrawn.has(message.id)));
@@ -398,9 +393,10 @@ export function ChatConversation({
                       />
                     </MessageScrollerItem>
                   )}
-                  {showPendingReply || (queuedMessage !== null && !hasConversationStartFailed) ? (
+                  {showPendingReply || (queuedMessage !== null && !failed && !hasConversationStartFailed) ? (
                     <ChatPendingReply isFirst={false} />
                   ) : null}
+                  {queuedMessage !== null && failed && isReady ? <ChatSendFailed withPoof onRetry={start} /> : null}
                   {hasConversationStartFailed && !isReady ? (
                     <ChatSendFailed withPoof onRetry={() => startConversation({ fresh: false })} />
                   ) : null}
@@ -418,8 +414,8 @@ export function ChatConversation({
                     <ChatSendFailed
                       withPoof={visibleMessages.at(-1)?.role !== "assistant"}
                       onRetry={() => {
-                        clearError();
-                        void regenerate();
+                        clearError?.();
+                        void regenerate?.();
                       }}
                     />
                   ) : null}
@@ -435,7 +431,7 @@ export function ChatConversation({
             </div>
           ) : null}
 
-          <div className="sticky bottom-0 z-10">
+          <div className="sticky bottom-0 z-10" onInputCapture={warmChatEngine}>
             <div className="relative mx-auto w-full max-w-3xl px-4 sm:px-6">
               <div className="bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/75">
                 <ChatComposerBlock

@@ -9,14 +9,28 @@ let initPromise: Promise<PostHog | null> | null = null;
 
 const posthogKey = import.meta.env.VITE_POSTHOG_KEY;
 const posthogHost = import.meta.env.VITE_POSTHOG_HOST;
-const isProduction = import.meta.env.PROD;
+export const analyticsEnabled = Boolean(import.meta.env.PROD && posthogKey);
+let userId: string | undefined;
+const pending: Array<{ event: string; properties: Record<string, unknown> }> = [];
+
+export function setAnalyticsUser(id: string | undefined) {
+  userId = id;
+}
+
+// Keep early events in memory only, with the path, time and identity at capture.
+export function captureEvent(event: string, properties: Record<string, unknown>) {
+  if (!analyticsEnabled || typeof window === "undefined") return;
+  const entry = { ...properties, authenticated: Boolean(userId), user_id: userId };
+  if (instance) instance.capture(event, entry);
+  else if (pending.length < 50) pending.push({ event, properties: entry });
+}
 
 export function getPostHog(): PostHog | null {
   return instance;
 }
 
 export function loadPostHog(): Promise<PostHog | null> {
-  if (typeof window === "undefined" || !isProduction || !posthogKey) {
+  if (typeof window === "undefined" || !analyticsEnabled || !posthogKey) {
     return Promise.resolve(null);
   }
 
@@ -51,6 +65,7 @@ export function loadPostHog(): Promise<PostHog | null> {
 
     posthog.register({ app: "lucien", source: "web" });
     instance = posthog;
+    for (const item of pending.splice(0)) posthog.capture(item.event, item.properties);
     return posthog;
   });
 
