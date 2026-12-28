@@ -33,15 +33,14 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
       (id === partial?.id ||
         (metadata && typeof metadata === "object" && "replyTo" in metadata && metadata.replyTo === question.id)),
   );
-  const recovered = replies.find(
-    ({ id, metadata }) =>
-      (!partial || id === partial.id) &&
-      metadata &&
-      typeof metadata === "object" &&
-      "complete" in metadata &&
-      metadata.complete === true,
+  // A retry gets a new response ID. Prefer its completed reply, but keep
+  // a previous attempt that finished on the server after a disconnect.
+  const completed = replies.filter(
+    ({ metadata }) => metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true,
   );
+  const recovered = completed.find(({ id }) => id === partial?.id) ?? completed.at(-1);
   const replyIds = new Set(replies.map(({ id }) => id));
+  if (partial) replyIds.add(partial.id);
   if (recovered) {
     engine.messages = merged.filter(({ id }) => id === recovered.id || !replyIds.has(id));
     engine.clearError();
@@ -50,7 +49,7 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   // regenerate() replaces only the last answer. Keep the failed turn together
   // at the tail, leaving voice turns and replies from other tabs intact.
   const retryReply = partial ?? replies.at(-1);
-  const others = merged.filter(({ id }) => id !== question.id && id !== partial?.id && !replyIds.has(id));
+  const others = merged.filter(({ id }) => id !== question.id && !replyIds.has(id));
   engine.messages = [...others, question, ...(retryReply ? [retryReply] : [])];
 }
 

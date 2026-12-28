@@ -75,9 +75,16 @@ it("routes a late transcript update to the live engine for the original conversa
   expect(result.current.messages).toEqual([intro]);
 });
 
-it.each([true, false, undefined])(
-  "recovers a disconnected stream only with a finished reply (complete: %s)",
-  async (complete) => {
+it.each([
+  { complete: true, previous: false },
+  { complete: false, previous: false },
+  { complete: undefined, previous: false },
+  { complete: true, previous: true },
+  { complete: false, previous: true },
+  { complete: undefined, previous: true },
+])(
+  "recovers a disconnected stream with a completed answer (complete: $complete, prior answer: $previous)",
+  async ({ complete, previous }) => {
     let disconnect = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -108,18 +115,25 @@ it.each([true, false, undefined])(
       role: "assistant",
       parts: [{ type: "text", text: "Partial reply completed" }],
     };
-    const merge = vi.fn((messages: UIMessage[]) =>
-      messages.map((message) => (message.id === saved.id ? saved : message)),
-    );
-    act(() => delayedUpdate(merge, { savedTranscript: [intro, saved] }));
+    const question = result.current.messages.at(-2)!;
+    const prior = { ...intro, id: "prior", metadata: { replyTo: question.id, complete: true } };
+    // A snapshot can include the first answer before the retry is saved, or
+    // both attempts in either order. The exact completed response wins.
+    const transcript = [intro, question, ...(complete !== undefined ? [saved] : []), ...(previous ? [prior] : [])];
+    const merge = vi.fn((messages: UIMessage[]) => {
+      const byId = new Map(messages.map((message) => [message.id, message]));
+      for (const message of transcript) byId.set(message.id, message);
+      return [...byId.values()];
+    });
+    act(() => delayedUpdate(merge, { savedTranscript: transcript }));
     expect(merge).not.toHaveBeenCalled();
     await act(async () => {
       disconnect();
       await sent;
     });
-    expect(result.current.status).toBe(complete ? "ready" : "error");
+    expect(result.current.status).toBe(complete || previous ? "ready" : "error");
     expect(merge).toHaveBeenCalledOnce();
-    if (complete) expect(result.current.messages.at(-1)).toEqual(saved);
+    if (complete || previous) expect(result.current.messages).toEqual([intro, question, complete ? saved : prior]);
     else expect(result.current.messages.at(-1)?.parts[0]).toMatchObject({ text: "Partial" });
   },
 );
