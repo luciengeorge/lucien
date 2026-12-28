@@ -14,6 +14,11 @@ test.describe("first paint", () => {
     await expect(page.locator("body")).toHaveCSS("font-family", /Geist Variable/);
     await expect(page.locator('textarea[name="message"]')).toBeVisible();
     expect(stylesheets).toEqual([]);
+
+    const summary = page.locator("summary", { hasText: "Short version" });
+    await summary.click();
+    await expect(page.getByRole("heading", { name: "About Lucien", exact: true })).toBeVisible();
+    await expect(page.locator('details a[href="/work"]')).toBeVisible();
   });
 
   test("content pages keep their cacheable stylesheet", async ({ page }) => {

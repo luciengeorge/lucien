@@ -1,6 +1,6 @@
-import { renderMarkdown } from "#/lib/content/markdown";
-import { WORK_META } from "#/lib/content/work-meta";
-import { WRITING_META } from "#/lib/content/writing-meta";
+import { renderMarkdown } from "./markdown.ts";
+import { WORK_META } from "./work-meta.ts";
+import { WRITING_META } from "./writing-meta.ts";
 
 /**
  * The homepage's static substance: the bio, the roles with dates, the writing,
