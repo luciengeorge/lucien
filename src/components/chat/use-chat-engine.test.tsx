@@ -241,3 +241,35 @@ it("removes superseded answers when a voice snapshot arrives during a successful
   act(() => result.current.setMessages(merge, { savedTranscript: saved }));
   expect(result.current.messages.map(({ id }) => id)).toEqual([intro.id, question.id, other.id, "retry"]);
 });
+
+it.each(["sent", "failed"])("keeps a saved contact result with unchanged reply text (%s)", async (status) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("offline", { status: 503 })),
+  );
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const pending: UIMessage = {
+    ...intro,
+    id: "reply",
+    parts: [...intro.parts, { type: "tool-contact_lucien", toolCallId: "c1", input: {}, state: "input-available" }],
+  };
+  const saved: UIMessage = {
+    ...pending,
+    metadata: { replyTo: question.id, complete: false },
+    parts: [
+      ...intro.parts,
+      { type: "tool-contact_lucien", toolCallId: "c1", input: {}, state: "output-available", output: { status } },
+    ],
+  };
+  act(() => result.current.setMessages([intro, question, pending]));
+  const transcript = [intro, question, saved];
+  act(() => result.current.setMessages(transcript, { savedTranscript: transcript }));
+  expect(result.current.messages.at(-1)?.parts).toEqual(saved.parts);
+  expect(result.current.status).toBe(status === "sent" ? "ready" : "error");
+});

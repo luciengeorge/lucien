@@ -4,6 +4,8 @@ import { getTextFromMessage } from "#/lib/chat-types";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
+
+import { getContactSubmissionStatus } from "./chat.utils";
 type Engine = ReturnType<typeof createChat>;
 type Update = UIMessage[] | ((messages: UIMessage[]) => UIMessage[]);
 
@@ -35,11 +37,29 @@ function keepCompletedReplies(merged: UIMessage[], local: UIMessage[]) {
   });
 }
 
-function longerPartial(local: UIMessage, saved: UIMessage | undefined) {
+function mergePartial(local: UIMessage, saved: UIMessage | undefined) {
   if (!saved) return local;
   const received = getTextFromMessage(local);
   const stored = getTextFromMessage(saved);
-  return stored.length > received.length && stored.startsWith(received) ? saved : local;
+  const base = stored.length > received.length && stored.startsWith(received) ? saved : local;
+  // A tool can finish independently of the text stream on either side.
+  const results = new Map<string, UIMessage["parts"][number]>();
+  for (const part of [...local.parts, ...saved.parts]) {
+    if (
+      "toolCallId" in part &&
+      (part.state === "output-available" || part.state === "output-error" || part.state === "output-denied")
+    ) {
+      results.set(part.toolCallId, part);
+    }
+  }
+  if (!results.size) return base;
+  const parts = base.parts.map((part) => {
+    if (!("toolCallId" in part)) return part;
+    const result = results.get(part.toolCallId);
+    results.delete(part.toolCallId);
+    return result ?? part;
+  });
+  return { ...base, parts: [...parts, ...results.values()] };
 }
 
 function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
@@ -74,13 +94,15 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   // regenerate() replaces only the last answer. Keep the failed turn together
   // at the tail, leaving voice turns and replies from other tabs intact.
   const retryReply = partial
-    ? longerPartial(
+    ? mergePartial(
         partial,
         replies.find(({ id }) => id === partial.id),
       )
     : replies.at(-1);
   const others = merged.filter(({ id }) => id !== question.id && !replyIds.has(id));
   engine.messages = [...others, question, ...(retryReply ? [retryReply] : [])];
+  // Retrying a confirmed delivery would send the visitor's message twice.
+  if (retryReply && getContactSubmissionStatus(retryReply.parts) === "sent") engine.clearError();
 }
 
 let loading: Promise<typeof import("./chat-engine")> | undefined;
