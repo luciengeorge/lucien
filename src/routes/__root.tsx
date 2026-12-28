@@ -8,7 +8,6 @@ import { SiteNav } from "#/components/site-nav";
 import { Toaster } from "#/components/ui/sonner";
 import { WebMcpTools } from "#/components/webmcp-tools";
 import { useToast } from "#/hooks/use-toast";
-import ConvexProvider from "#/integrations/convex/provider";
 import PostHogInit from "#/integrations/posthog/provider";
 import TanStackQueryDevtools from "#/integrations/tanstack-query/devtools";
 import TanStackQueryProvider from "#/integrations/tanstack-query/root-provider";
@@ -18,6 +17,7 @@ import { OG_IMAGE_URL, SITE_URL } from "#/lib/site-config";
 import { structuredData } from "#/lib/structured-data";
 import { cn } from "#/lib/utils";
 import appCss from "#/styles.css?url";
+import geistLatin from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { HeadContent, Outlet, Scripts, createRootRouteWithContext, useRouterState } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
@@ -137,6 +137,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
       },
     ],
     links: [
+      { rel: "preload", as: "font", type: "font/woff2", href: geistLatin, crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
         href: appCss,
@@ -200,33 +201,31 @@ function RootDocument({ children }: { children: ReactNode }) {
         <GlobalLoading />
         <Analytics />
         <SpeedInsights />
-        <ConvexProvider>
-          <TanStackQueryProvider>
-            <PostHogInit />
-            <Toaster closeButton richColors />
-            <SiteNav />
-            <main
-              className={cn(
-                "isolate flex h-dvh min-h-0 w-full flex-col overflow-hidden pb-2 sm:pb-6",
-                isHome ? "pt-3 lg:pt-16" : "pt-14 sm:pt-16",
-              )}
-            >
-              {children}
-            </main>
-            <TanStackDevtools
-              config={{
-                position: "bottom-right",
-              }}
-              plugins={[
-                {
-                  name: "Tanstack Router",
-                  render: <TanStackRouterDevtoolsPanel />,
-                },
-                TanStackQueryDevtools,
-              ]}
-            />
-          </TanStackQueryProvider>
-        </ConvexProvider>
+        <TanStackQueryProvider>
+          <PostHogInit />
+          <Toaster closeButton richColors />
+          <SiteNav />
+          <main
+            className={cn(
+              "isolate flex h-dvh min-h-0 w-full flex-col overflow-hidden pb-2 sm:pb-6",
+              isHome ? "pt-3 lg:pt-16" : "pt-14 sm:pt-16",
+            )}
+          >
+            {children}
+          </main>
+          <TanStackDevtools
+            config={{
+              position: "bottom-right",
+            }}
+            plugins={[
+              {
+                name: "Tanstack Router",
+                render: <TanStackRouterDevtoolsPanel />,
+              },
+              TanStackQueryDevtools,
+            ]}
+          />
+        </TanStackQueryProvider>
         <Scripts />
       </body>
     </html>
