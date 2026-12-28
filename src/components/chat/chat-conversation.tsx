@@ -40,7 +40,13 @@ import {
 } from "./chat-voice-screen";
 import { isVoiceEnabled, releaseUnusedCall, requestVoiceCall, waitForConversation } from "./chat-voice-start";
 import { buildVoiceContext, waitForVoiceTranscript } from "./chat-voice.utils";
-import { confirmsDelivery, entryItemClassName, getSettledAssistantAnalyticsEvents, replyTo } from "./chat.utils";
+import {
+  confirmsDelivery,
+  entryItemClassName,
+  getSettledAssistantAnalyticsEvents,
+  isComplete,
+  replyTo,
+} from "./chat.utils";
 import { createPoofSignals, PoofSignalsContext } from "./poof-signals";
 import { useChatEngine, warmChatEngine } from "./use-chat-engine";
 
@@ -382,8 +388,9 @@ export function ChatConversation({
             const parent = replyTo(message);
             if (parent && !savedIds.has(parent)) {
               // Stopping a retry can delete just the question, leaving an older
-              // partial reply behind. Only a receipt can restore that question.
-              if (!confirmsDelivery(message)) continue;
+              // partial reply behind. Keep finished answers and deliveries even
+              // if this tab disconnected before receiving them.
+              if (!isComplete(message) && !confirmsDelivery(message)) continue;
               const question =
                 current.find(({ id }) => id === parent) ?? initialMessages.find(({ id }) => id === parent);
               if (question?.role === "user") merged.set(parent, question);

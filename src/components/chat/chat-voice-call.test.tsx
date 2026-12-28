@@ -526,6 +526,26 @@ describe("voice call", () => {
     expect(merge([intro, question, local])).toEqual([intro, voice, local]);
   });
 
+  it("restores a completed text answer and its question when a stopped retry removed the question", async () => {
+    const earlier = { ...question, id: "unrelated" };
+    const completed = { ...answer, metadata: { replyTo: question.id, complete: true } };
+    const partial = { ...answer, id: "retry", metadata: { replyTo: question.id, complete: false } };
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    chat.status = "error";
+    chat.messages = [intro, earlier, question, partial];
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: [intro, earlier, completed, partial, voice].map((m) => JSON.stringify(m)),
+    });
+    renderChat(vi.fn(), { serializedMessages: chat.messages.map((m) => JSON.stringify(m)) });
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+    const [merge] = chat.setMessages.mock.calls[0]!;
+    expect(merge(chat.messages)).toEqual([intro, earlier, question, completed, voice]);
+    expect(merge([intro, earlier])).toEqual([intro, earlier, question, completed, voice]);
+  });
+
   it.each(["failed", "sent"] as const)(
     "reconciles an earlier %s contact reply when another tab stops a retry and withdraws its question",
     async (status) => {

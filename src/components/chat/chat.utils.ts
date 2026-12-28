@@ -39,6 +39,10 @@ export function replyTo({ role, metadata }: ChatMessage) {
   return typeof metadata.replyTo === "string" ? metadata.replyTo : undefined;
 }
 
+export function isComplete({ metadata }: ChatMessage) {
+  return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
+}
+
 export function confirmsDelivery(message: ChatMessage) {
   return message.role === "assistant" && message.parts.some((part) => getContactSubmissionStatus([part]) === "sent");
 }

@@ -5,16 +5,13 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
 
-import { confirmsDelivery, replyTo } from "./chat.utils";
+import { confirmsDelivery, isComplete, replyTo } from "./chat.utils";
+
 type Engine = ReturnType<typeof createChat>;
 type Update = UIMessage[] | ((messages: UIMessage[]) => UIMessage[]);
 
 function applyUpdate(next: Update, messages: UIMessage[]) {
   return typeof next === "function" ? next(messages) : next;
-}
-
-function isComplete({ metadata }: UIMessage) {
-  return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
 }
 
 // The completed stream can be newer than the saved transcript. Only collapse
@@ -76,7 +73,11 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   }
   // The connection can fail before the first chunk reaches this tab. The
   // server may still have a partial answer, or several after repeated retries.
-  const replies = saved.filter((message) => message.id === partial?.id || replyTo(message) === question.id);
+  // An answer excluded by the transcript merge cannot resolve a failed send.
+  const visibleIds = new Set(merged.map(({ id }) => id));
+  const replies = saved.filter(
+    (message) => visibleIds.has(message.id) && (message.id === partial?.id || replyTo(message) === question.id),
+  );
   // A retry gets a new response ID. Prefer its completed reply, but keep
   // a previous attempt that finished on the server after a disconnect.
   const completed = replies.filter(isComplete);

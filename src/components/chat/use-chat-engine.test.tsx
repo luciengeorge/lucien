@@ -152,6 +152,11 @@ it.each([true, false])("only clears a failed send if the saved reply belongs to 
   const question = result.current.messages.at(-1)!;
   const answer = { ...intro, id: "saved", metadata: { complete: true, replyTo: matches ? question.id : "other-tab" } };
   const saved = [intro, question, answer];
+  // The raw snapshot alone cannot resolve a failed send if the merge
+  // excluded the answer. Wait until the answer is actually in history.
+  act(() => result.current.setMessages([intro, question], { savedTranscript: saved }));
+  expect(result.current.status).toBe("error");
+  expect(result.current.messages).toEqual([intro, question]);
   act(() => result.current.setMessages(saved, { savedTranscript: saved }));
   if (matches) {
     expect(result.current.status).toBe("ready");
