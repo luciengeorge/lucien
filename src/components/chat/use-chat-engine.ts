@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 
+import { getTextFromMessage } from "#/lib/chat-types";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
@@ -10,11 +11,42 @@ function applyUpdate(next: Update, messages: UIMessage[]) {
   return typeof next === "function" ? next(messages) : next;
 }
 
+function replyTo({ role, metadata }: UIMessage) {
+  if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return;
+  return typeof metadata.replyTo === "string" ? metadata.replyTo : undefined;
+}
+
+function isComplete({ metadata }: UIMessage) {
+  return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
+}
+
+// The completed stream can be newer than the saved transcript. Only collapse
+// responses explicitly tied to the same question, never adjacent voice turns.
+function keepCompletedReplies(merged: UIMessage[], local: UIMessage[]) {
+  const winners = new Map<string, string>();
+  for (const message of [...merged, ...local]) {
+    const question = replyTo(message);
+    if (question && isComplete(message)) winners.set(question, message.id);
+  }
+  return merged.filter((message) => {
+    const question = replyTo(message);
+    const winner = question && winners.get(question);
+    return !winner || winner === message.id;
+  });
+}
+
+function longerPartial(local: UIMessage, saved: UIMessage | undefined) {
+  if (!saved) return local;
+  const received = getTextFromMessage(local);
+  const stored = getTextFromMessage(saved);
+  return stored.length > received.length && stored.startsWith(received) ? saved : local;
+}
+
 function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   const local = engine.messages;
   const merged = applyUpdate(update, local);
   if (engine.status !== "error") {
-    engine.messages = merged;
+    engine.messages = keepCompletedReplies(merged, local);
     return;
   }
 
@@ -27,17 +59,10 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   }
   // The connection can fail before the first chunk reaches this tab. The
   // server may still have a partial answer, or several after repeated retries.
-  const replies = saved.filter(
-    ({ id, role, metadata }) =>
-      role === "assistant" &&
-      (id === partial?.id ||
-        (metadata && typeof metadata === "object" && "replyTo" in metadata && metadata.replyTo === question.id)),
-  );
+  const replies = saved.filter((message) => message.id === partial?.id || replyTo(message) === question.id);
   // A retry gets a new response ID. Prefer its completed reply, but keep
   // a previous attempt that finished on the server after a disconnect.
-  const completed = replies.filter(
-    ({ metadata }) => metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true,
-  );
+  const completed = replies.filter(isComplete);
   const recovered = completed.find(({ id }) => id === partial?.id) ?? completed.at(-1);
   const replyIds = new Set(replies.map(({ id }) => id));
   if (partial) replyIds.add(partial.id);
@@ -48,7 +73,12 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   }
   // regenerate() replaces only the last answer. Keep the failed turn together
   // at the tail, leaving voice turns and replies from other tabs intact.
-  const retryReply = partial ?? replies.at(-1);
+  const retryReply = partial
+    ? longerPartial(
+        partial,
+        replies.find(({ id }) => id === partial.id),
+      )
+    : replies.at(-1);
   const others = merged.filter(({ id }) => id !== question.id && !replyIds.has(id));
   engine.messages = [...others, question, ...(retryReply ? [retryReply] : [])];
 }

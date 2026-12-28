@@ -134,6 +134,7 @@ it.each([
     expect(result.current.status).toBe(complete || previous ? "ready" : "error");
     expect(merge).toHaveBeenCalledOnce();
     if (complete || previous) expect(result.current.messages).toEqual([intro, question, complete ? saved : prior]);
+    else if (complete === false) expect(result.current.messages.at(-1)).toEqual(saved);
     else expect(result.current.messages.at(-1)?.parts[0]).toMatchObject({ text: "Partial" });
   },
 );
@@ -192,4 +193,51 @@ it("retries a server-only partial answer without orphaning it or dropping anothe
   });
   expect(JSON.parse(String(request.mock.calls[1]![1].body)).message).toEqual(question);
   expect(result.current.messages).toEqual([intro, other, question]);
+});
+
+it("removes superseded answers when a voice snapshot arrives during a successful retry", async () => {
+  let finish = () => {};
+  const request = vi.fn(async () => new Response("offline", { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const previous = { ...intro, id: "partial", metadata: { replyTo: question.id, complete: false } };
+  const other = { ...intro, id: "another", metadata: { replyTo: "another-tab", complete: false } };
+  const saved = [intro, question, previous, other];
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (part: object) =>
+        controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(part) + "\n\n"));
+      send({ type: "start", messageId: "retry" });
+      send({ type: "text-start", id: "t" });
+      send({ type: "text-delta", id: "t", delta: "Done" });
+      finish = () => {
+        send({ type: "text-end", id: "t" });
+        send({ type: "finish", finishReason: "stop", messageMetadata: { replyTo: question.id, complete: true } });
+        controller.close();
+      };
+    },
+  });
+  request.mockResolvedValueOnce(new Response(stream, { headers: { "Content-Type": "text/event-stream" } }));
+  let retry: Promise<void> | undefined;
+  act(() => {
+    result.current.clearError?.();
+    retry = result.current.regenerate?.();
+  });
+  await waitFor(() => expect(result.current.messages.at(-1)?.id).toBe("retry"));
+  const merge = (current: UIMessage[]) => [...saved, ...current.filter(({ id }) => id === "retry")];
+  act(() => result.current.setMessages(merge, { savedTranscript: saved }));
+  await act(async () => {
+    finish();
+    await retry;
+  });
+  expect(result.current.status).toBe("ready");
+  expect(result.current.messages.map(({ id }) => id)).toEqual([intro.id, question.id, other.id, "retry"]);
+  act(() => result.current.setMessages(merge, { savedTranscript: saved }));
+  expect(result.current.messages.map(({ id }) => id)).toEqual([intro.id, question.id, other.id, "retry"]);
 });

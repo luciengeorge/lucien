@@ -193,7 +193,11 @@ export const Route = createFileRoute("/api/chat/")({
 
         return result.toUIMessageStreamResponse({
           generateMessageId: generateId,
-          messageMetadata: ({ part }) => (part.type === "finish" && mood ? { mood } : undefined),
+          messageMetadata: ({ part }) => {
+            if (part.type !== "finish" || part.finishReason !== "stop") return undefined;
+            // A voice snapshot can predate persistence of a successful retry.
+            return { replyTo: message.id, complete: true, ...(mood ? { mood } : {}) };
+          },
           onFinish: async ({ finishReason, isAborted, responseMessage }) => {
             try {
               await userMessageWrite;

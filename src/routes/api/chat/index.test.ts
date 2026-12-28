@@ -460,7 +460,11 @@ describe("POST /api/chat", () => {
         reply: "I don't know that one.",
         signal: expect.any(AbortSignal),
       });
-      expect(reply.out.map(({ metadata }) => metadata)).toEqual([undefined, undefined, { mood: "sheepish" }]);
+      expect(reply.out.map(({ metadata }) => metadata)).toEqual([
+        undefined,
+        undefined,
+        { mood: "sheepish", replyTo: validBody.message.id, complete: true },
+      ]);
     });
 
     it("streams the words without waiting for the mood", async () => {
@@ -480,7 +484,10 @@ describe("POST /api/chat", () => {
       resolveMood("happy");
       await finishing;
       await reply.end();
-      expect(reply.out.at(-1)).toEqual({ metadata: { mood: "happy" }, part: finish("stop") });
+      expect(reply.out.at(-1)).toEqual({
+        metadata: { mood: "happy", replyTo: validBody.message.id, complete: true },
+        part: finish("stop"),
+      });
     });
 
     it("finishes the reply untouched, with no mood, when classifying fails or times out", async () => {
@@ -491,7 +498,7 @@ describe("POST /api/chat", () => {
 
       expect(reply.out).toEqual([
         { metadata: undefined, part: delta("Hello.") },
-        { metadata: undefined, part: finish("stop") },
+        { metadata: { replyTo: validBody.message.id, complete: true }, part: finish("stop") },
       ]);
     });
 
@@ -499,6 +506,7 @@ describe("POST /api/chat", () => {
       const errored = await openReply();
       for (const part of [delta("Hel"), finish("error")]) await errored.write(part);
       await errored.end();
+      expect(errored.out.at(-1)?.metadata).toBeUndefined();
       vi.mocked(streamText).mockClear();
 
       const wordless = await openReply();
