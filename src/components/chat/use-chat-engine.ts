@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
 
-import { getContactSubmissionStatus } from "./chat.utils";
+import { confirmsDelivery, replyTo } from "./chat.utils";
 type Engine = ReturnType<typeof createChat>;
 type Update = UIMessage[] | ((messages: UIMessage[]) => UIMessage[]);
 
@@ -13,17 +13,8 @@ function applyUpdate(next: Update, messages: UIMessage[]) {
   return typeof next === "function" ? next(messages) : next;
 }
 
-function replyTo({ role, metadata }: UIMessage) {
-  if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return;
-  return typeof metadata.replyTo === "string" ? metadata.replyTo : undefined;
-}
-
 function isComplete({ metadata }: UIMessage) {
   return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
-}
-
-function confirmsDelivery(message: UIMessage) {
-  return message.role === "assistant" && message.parts.some((part) => getContactSubmissionStatus([part]) === "sent");
 }
 
 // The completed stream can be newer than the saved transcript. Only collapse

@@ -40,7 +40,7 @@ import {
 } from "./chat-voice-screen";
 import { isVoiceEnabled, releaseUnusedCall, requestVoiceCall, waitForConversation } from "./chat-voice-start";
 import { buildVoiceContext, waitForVoiceTranscript } from "./chat-voice.utils";
-import { entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
+import { confirmsDelivery, entryItemClassName, getSettledAssistantAnalyticsEvents, replyTo } from "./chat.utils";
 import { createPoofSignals, PoofSignalsContext } from "./poof-signals";
 import { useChatEngine, warmChatEngine } from "./use-chat-engine";
 
@@ -55,11 +55,9 @@ function replyLength(message: UIMessage | undefined) {
 
 function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlySet<string>) {
   if (!withdrawn.size) return messages;
-  return messages.filter(({ id, role, metadata }) => {
-    if (withdrawn.has(id)) return false;
-    // Replies from other tabs can land between a question and its answer.
-    if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return true;
-    return typeof metadata.replyTo !== "string" || !withdrawn.has(metadata.replyTo);
+  return messages.filter((message) => {
+    const question = replyTo(message);
+    return !withdrawn.has(message.id) && (!question || !withdrawn.has(question));
   });
 }
 
@@ -77,6 +75,10 @@ export function ChatConversation({
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
   // ChatPage remounts this component when the active conversation changes.
   const withdrawnIdsRef = useRef(new Set<string>());
+  const deliveredIdsRef = useRef(new Set<string>());
+  // Once a message has appeared on the server, a later omission is authoritative.
+  // Local sends and retries can still be in flight when the snapshot is taken.
+  const storedIdsRef = useRef<Set<string> | null>(null);
   const activeTurnRef = useRef<string | undefined>(undefined);
   // A stopped reply settles to "ready" like a finished one; this keeps it out of the completion metrics.
   const stoppedLengthRef = useRef<number | null>(null);
@@ -84,6 +86,10 @@ export function ChatConversation({
     () => parseSerializedMessages(chatState.serializedMessages),
     [chatState.serializedMessages],
   );
+  function storedIds() {
+    return (storedIdsRef.current ??= new Set(initialMessages.map(({ id }) => id)));
+  }
+
   const startConversationMutation = useMutation({
     mutationFn: ({ fresh }: { fresh: boolean }) => (fresh ? startNewConversation() : resumeOrStartConversation()),
     onSuccess(nextConversation, { fresh }) {
@@ -213,13 +219,15 @@ export function ChatConversation({
     }
     const last = visibleMessages.at(-1);
     stoppedLengthRef.current = replyLength(last);
-    if (last?.role === "assistant") setStoppedReplyIds((ids) => new Set(ids).add(last.id));
+
     // Stopped before any answer: the visitor most likely sent too early or wants to rephrase, so the
     // question comes back to the composer (undo send). The server withdraws its stored copy too.
     // Same "nothing yet" test as the server, but the server judges later: words written after the click
     // that never reached us make it keep its copy, as when the abort never reaches it at all.
     const question = last?.role === "assistant" ? visibleMessages.at(-2) : last;
-    const answered = last?.role === "assistant" && hasRenderableMessageContent(last);
+    const delivered = question?.role === "user" && deliveredIdsRef.current.has(question.id);
+    const answered = delivered || (last?.role === "assistant" && hasRenderableMessageContent(last));
+    if (!delivered && last?.role === "assistant") setStoppedReplyIds((ids) => new Set(ids).add(last.id));
     // Mark the turn before stop can settle the stream and release a deferred transcript.
     const withdrawn = withdrawnIdsRef.current;
     if (!answered && question?.role === "user") {
@@ -227,9 +235,9 @@ export function ChatConversation({
       if (last?.role === "assistant") withdrawn.add(last.id);
     }
     void Promise.resolve(stop?.()).then(() => {
-      if (answered || question?.role !== "user") return;
+      if (answered || question?.role !== "user" || deliveredIdsRef.current.has(question.id)) return;
       setMessages((current) => withoutWithdrawnTurns(current, withdrawn));
-      composerRef.current?.restore(getTextFromMessage(question));
+      composerRef.current?.restore(getTextFromMessage(question), question.id);
     });
   };
 
@@ -345,6 +353,24 @@ export function ChatConversation({
         return;
       }
       const saved = parseSerializedMessages(state.serializedMessages);
+      const stored = storedIds();
+      for (const message of saved) {
+        stored.add(message.id);
+        const question = replyTo(message);
+        if (!question || !confirmsDelivery(message)) continue;
+        // A receipt can race Stop in either order. The contact was delivered
+        // even if this tab never saw the first chunk.
+        deliveredIdsRef.current.add(question);
+        withdrawnIdsRef.current.delete(question);
+        withdrawnIdsRef.current.delete(message.id);
+        composerRef.current?.confirmDelivery(question);
+        setStoppedReplyIds((ids) => {
+          if (!ids.has(message.id)) return ids;
+          const next = new Set(ids);
+          next.delete(message.id);
+          return next;
+        });
+      }
       setMessages(
         (current) => {
           // Keep the saved order and complete replies, including those received
@@ -352,7 +378,7 @@ export function ChatConversation({
           // that the server hadn't stored when it took this snapshot.
           const merged = new Map(saved.map((message) => [message.id, message]));
           for (const message of current) {
-            if (!merged.has(message.id)) merged.set(message.id, message);
+            if (!stored.has(message.id) && !merged.has(message.id)) merged.set(message.id, message);
           }
           return withoutWithdrawnTurns([...merged.values()], withdrawnIdsRef.current);
         },
@@ -451,6 +477,9 @@ export function ChatConversation({
                     <ChatSendFailed
                       withPoof={visibleMessages.at(-1)?.role !== "assistant"}
                       onRetry={() => {
+                        const last = visibleMessages.at(-1);
+                        const question = last?.role === "assistant" ? visibleMessages.at(-2) : last;
+                        if (question?.role === "user") storedIds().delete(question.id);
                         clearError?.();
                         activeTurnRef.current = chatState.conversation?.id;
                         void regenerate?.();

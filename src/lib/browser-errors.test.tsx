@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-const sdk = vi.hoisted(() => ({ init: vi.fn(), captureException: vi.fn() }));
+const sdk = vi.hoisted(() => ({ init: vi.fn(), captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock("@sentry/tanstackstart-react", () => sdk);
 
 afterEach(() => {

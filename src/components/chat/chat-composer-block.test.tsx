@@ -29,3 +29,14 @@ it("clears sends immediately and restores failures ahead of a newer draft", () =
   act(() => ref.current?.restore("Hello"));
   expect(field.value).toBe("Hello\nNext");
 });
+
+it("never clears manual edits when a late delivery is confirmed", () => {
+  const ref = createRef<ChatComposerHandle>();
+  const view = render(
+    <ChatComposerBlock isStreaming={false} onResumeRequest={vi.fn()} onSend={vi.fn()} onStop={vi.fn()} ref={ref} />,
+  );
+  act(() => ref.current?.restore("Original", "q1"));
+  fireEvent.change(view.getByRole("textbox"), { target: { value: "Edited draft" } });
+  act(() => ref.current?.confirmDelivery("q1"));
+  expect(view.getByDisplayValue("Edited draft")).toBeTruthy();
+});
