@@ -376,7 +376,20 @@ export function ChatConversation({
           // Keep the saved order and complete replies, including those received
           // before a disconnect. A retry can reuse a pre-call question ID
           // that the server hadn't stored when it took this snapshot.
-          const merged = new Map(saved.map((message) => [message.id, message]));
+          const merged = new Map<string, UIMessage>();
+          const savedIds = new Set(saved.map(({ id }) => id));
+          for (const message of saved) {
+            const parent = replyTo(message);
+            if (parent && !savedIds.has(parent)) {
+              // Stopping a retry can delete just the question, leaving an older
+              // partial reply behind. Only a receipt can restore that question.
+              if (!confirmsDelivery(message)) continue;
+              const question =
+                current.find(({ id }) => id === parent) ?? initialMessages.find(({ id }) => id === parent);
+              if (question?.role === "user") merged.set(parent, question);
+            }
+            merged.set(message.id, message);
+          }
           for (const message of current) {
             if (!stored.has(message.id) && !merged.has(message.id)) merged.set(message.id, message);
           }

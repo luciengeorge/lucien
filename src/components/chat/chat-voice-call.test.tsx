@@ -526,6 +526,41 @@ describe("voice call", () => {
     expect(merge([intro, question, local])).toEqual([intro, voice, local]);
   });
 
+  it.each(["failed", "sent"] as const)(
+    "reconciles an earlier %s contact reply when another tab stops a retry and withdraws its question",
+    async (status) => {
+      const earlier = { ...question, id: "unrelated" };
+      const partial: UIMessage = {
+        ...answer,
+        metadata: { replyTo: question.id, complete: false },
+        parts: [
+          ...answer.parts,
+          {
+            type: "tool-contact_lucien",
+            toolCallId: "prior",
+            input: {},
+            state: "output-available",
+            output: { status },
+          },
+        ],
+      };
+      const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+      chat.messages = [intro, earlier, question, partial];
+      getConversation.mockResolvedValue({
+        conversation,
+        serializedMessages: [intro, earlier, partial, voice].map((m) => JSON.stringify(m)),
+      });
+      renderChat(vi.fn(), { serializedMessages: chat.messages.map((m) => JSON.stringify(m)) });
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      const [merge] = chat.setMessages.mock.calls[0]!;
+      expect(merge(chat.messages)).toEqual(
+        status === "sent" ? [intro, earlier, question, partial, voice] : [intro, earlier, voice],
+      );
+    },
+  );
+
   it.each(["before", "after"])(
     "keeps a sent receipt arriving %s Stop and retains the visitor's next draft",
     async (order) => {
