@@ -20,7 +20,11 @@ export default createServerEntry(
       });
 
       try {
-        const rendered = await withAgentRepresentation(request, (candidate) => handler.fetch(candidate));
+        // Inline matched styles for the chat landing page. Other documents share
+        // a cacheable stylesheet instead of carrying the CSS on every response.
+        const rendered = await withAgentRepresentation(request, (candidate) =>
+          handler.fetch(candidate, { inlineCss: new URL(candidate.url).pathname === "/" }),
+        );
         const response = withPageCaching(request, rendered);
         logger.info("request completed", {
           durationMs: Date.now() - startedAt,
