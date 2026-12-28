@@ -1,11 +1,13 @@
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
-import { HOMEPAGE_FALLBACK_HTML } from "#/lib/content/homepage-fallback";
 import { cn } from "#/lib/utils";
 import { PlusSignIcon } from "@hugeicons-pro/core-solid-rounded";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, useState } from "react";
 import { useSpinDelay } from "spin-delay";
+
+// Vite renders the static bio once so hydration never loads the Markdown parser.
+declare const __HOMEPAGE_FALLBACK_HTML__: string;
 
 /**
  * Who the page is about, in as little height as possible: the conversation is the page, so
@@ -81,7 +83,7 @@ export function ChatIdentity({
               </summary>
               <div
                 className="absolute inset-x-4 top-full z-20 prose prose-sm max-h-[50svh] max-w-none overflow-y-auto rounded-2xl bg-white p-5 shadow-lg ring-1 ring-neutral-950/10 prose-neutral sm:inset-x-6"
-                dangerouslySetInnerHTML={{ __html: HOMEPAGE_FALLBACK_HTML }}
+                dangerouslySetInnerHTML={{ __html: __HOMEPAGE_FALLBACK_HTML__ }}
               />
             </details>
           </div>

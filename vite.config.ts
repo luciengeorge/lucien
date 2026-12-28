@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 import { contentLastModified } from "./scripts/content-last-modified.ts";
+import { HOMEPAGE_FALLBACK_HTML } from "./src/lib/content/homepage-fallback.ts";
 
 const config = defineConfig({
   plugins: [
@@ -40,6 +41,7 @@ const config = defineConfig({
   },
   define: {
     __CONTENT_LAST_MODIFIED__: JSON.stringify(contentLastModified()),
+    __HOMEPAGE_FALLBACK_HTML__: JSON.stringify(HOMEPAGE_FALLBACK_HTML),
   },
 });
 

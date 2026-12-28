@@ -1,6 +1,7 @@
 import type { ChatConversationState } from "#/lib/chat-types";
 
 import { AnalyticsEvent, useAnalytics } from "#/lib/analytics";
+import { domAnimation, LazyMotion } from "motion/react";
 import { useEffect, useState } from "react";
 
 import { ChatConversation } from "./chat-conversation";
@@ -23,5 +24,10 @@ export function ChatPage({ initialChatState }: { initialChatState: ChatConversat
     });
   }, [capture]);
 
-  return <ChatConversation key={mountKey} chatState={chatState} onConversationChange={handleConversationChange} />;
+  // Keep the first animation synchronous without bundling drag and layout projection.
+  return (
+    <LazyMotion features={domAnimation} strict>
+      <ChatConversation key={mountKey} chatState={chatState} onConversationChange={handleConversationChange} />
+    </LazyMotion>
+  );
 }

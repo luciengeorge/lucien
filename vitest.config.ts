@@ -1,11 +1,13 @@
 import { defineConfig } from "vitest/config";
 
 import { contentLastModified } from "./scripts/content-last-modified.ts";
+import { HOMEPAGE_FALLBACK_HTML } from "./src/lib/content/homepage-fallback.ts";
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   define: {
     __CONTENT_LAST_MODIFIED__: JSON.stringify(contentLastModified()),
+    __HOMEPAGE_FALLBACK_HTML__: JSON.stringify(HOMEPAGE_FALLBACK_HTML),
   },
   test: {
     projects: [

@@ -2,7 +2,8 @@ import type { Mood } from "#/lib/chat/mood";
 import type { Transition } from "motion/react";
 
 import { cn } from "#/lib/utils";
-import { motion, useReducedMotion, useReducedMotionConfig } from "motion/react";
+import { useReducedMotion, useReducedMotionConfig } from "motion/react";
+import * as motion from "motion/react-m";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { PoofEngine, PoofFrame, PoofLevels, PoofState } from "./poof-engine";

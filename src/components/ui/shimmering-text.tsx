@@ -2,7 +2,8 @@ import type { UseInViewOptions } from "motion/react";
 import type { CSSProperties } from "react";
 
 import { cn } from "#/lib/utils";
-import { motion, useInView, useReducedMotion } from "motion/react";
+import { useInView, useReducedMotion } from "motion/react";
+import * as motion from "motion/react-m";
 import { useMemo, useRef } from "react";
 
 interface ShimmeringTextProps {
