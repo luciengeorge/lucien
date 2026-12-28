@@ -71,10 +71,15 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
     engine.messages = merged;
     return;
   }
-  // The connection can fail before the first chunk reaches this tab. The
-  // server may still have a partial answer, or several after repeated retries.
-  // An answer excluded by the transcript merge cannot resolve a failed send.
   const visibleIds = new Set(merged.map(({ id }) => id));
+  // The merge retains in-flight sends, completed answers and deliveries.
+  // If it removed this question, there is no failed turn left to retry.
+  if (!visibleIds.has(question.id)) {
+    engine.messages = merged;
+    engine.clearError();
+    return;
+  }
+  // An answer excluded by the transcript merge cannot resolve a failed send.
   const replies = saved.filter(
     (message) => visibleIds.has(message.id) && (message.id === partial?.id || replyTo(message) === question.id),
   );

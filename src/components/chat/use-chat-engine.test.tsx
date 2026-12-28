@@ -174,6 +174,34 @@ it.each([true, false])("only clears a failed send if the saved reply belongs to 
   }
 });
 
+it("clears a failed turn withdrawn by a stopped retry without restoring its stale partial reply", async () => {
+  const request = vi.fn(async () => new Response("offline", { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const partial: UIMessage = { ...intro, id: "partial", metadata: { replyTo: question.id, complete: false } };
+  act(() => result.current.setMessages([intro, question, partial]));
+  expect(result.current.status).toBe("error");
+
+  const voice: UIMessage = {
+    id: "voice",
+    role: "user",
+    metadata: { channel: "voice" },
+    parts: [{ type: "text", text: "Next topic" }],
+  };
+  const saved: UIMessage[] = [intro, { ...partial, parts: [{ type: "text", text: "Hello there" }] }, voice];
+  // The voice merge discarded the orphaned partial, but it remains in the raw snapshot.
+  act(() => result.current.setMessages([intro, voice], { savedTranscript: saved }));
+  expect(result.current.messages).toEqual([intro, voice]);
+  expect(result.current.status).toBe("ready");
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("retries a server-only partial answer without orphaning it or dropping another tab's reply", async () => {
   const request = vi.fn(async (_url: unknown, _options: RequestInit) => new Response("offline", { status: 503 }));
   vi.stubGlobal("fetch", request);
