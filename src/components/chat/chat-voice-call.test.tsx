@@ -19,8 +19,9 @@ const chat: { messages: UIMessage[]; setMessages: ReturnType<typeof vi.fn>; stat
   setMessages: vi.fn(),
   status: "ready",
 };
-vi.mock("@ai-sdk/react", () => ({
-  useChat: () => ({ ...chat, clearError: vi.fn(), regenerate: vi.fn(), sendMessage: vi.fn(), stop: vi.fn() }),
+vi.mock("./use-chat-engine", () => ({
+  warmChatEngine: vi.fn(),
+  useChatEngine: () => ({ ...chat, clearError: vi.fn(), regenerate: vi.fn(), sendMessage: vi.fn(), stop: vi.fn() }),
 }));
 
 const resumeOrStartConversation = vi.fn<() => Promise<ChatConversationState>>();
@@ -128,15 +129,17 @@ const granted = {
 };
 
 function renderChat(onConversationChange = vi.fn(), { voiceResting = false, withConversation = true } = {}) {
-  const { unmount } = render(
-    <QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient();
+  const ui = () => (
+    <QueryClientProvider client={client}>
       <ChatConversation
         chatState={{ conversation: withConversation ? conversation : null, serializedMessages: [], voiceResting }}
         onConversationChange={onConversationChange}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onConversationChange, unmount };
+  const { unmount, rerender } = render(ui());
+  return { onConversationChange, unmount, rerender: () => rerender(ui()) };
 }
 
 async function startCall() {
@@ -491,13 +494,97 @@ describe("voice call", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Saving your call…").closest('[role="status"]')?.className).toContain("text-center");
-    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledWith([intro, said]), { timeout: 4000 });
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce(), { timeout: 4000 });
+    const update = chat.setMessages.mock.calls[0]![0];
+    const question = { ...said, id: "typed", metadata: undefined };
+    expect(update([intro])).toEqual([intro, said]);
+    expect(update([intro, question])).toEqual([intro, said, question]);
     expect(getConversation).toHaveBeenCalledTimes(2);
     expect(getConversation).toHaveBeenCalledWith({ data: { conversationId: "conv-1" } });
     // Read-only: a blip must never start a fresh conversation and move the visitor onto it.
     expect(resumeOrStartConversation).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText("Saving your call…")).toBeNull());
   });
+
+  it("preserves a retried pre-call question when the transcript predates its first successful write", async () => {
+    chat.messages = [intro, question];
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    const saved = [intro, voice];
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: saved.map((message) => JSON.stringify(message)),
+    });
+    renderChat();
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+    const [merge] = chat.setMessages.mock.calls[0]!;
+    expect(merge([intro, question, answer])).toEqual([...saved, question, answer]);
+  });
+
+  it("keeps a saved answer after its question when the text stream is still catching up", async () => {
+    const voice: UIMessage = {
+      id: "voice",
+      role: "user",
+      metadata: { callId: "call-1", channel: "voice" },
+      parts: [{ type: "text", text: "Hello" }],
+    };
+    const question: UIMessage = { id: "typed", role: "user", parts: [{ type: "text", text: "What's next?" }] };
+    const answer: UIMessage = { id: "answer", role: "assistant", parts: [{ type: "text", text: "Here it is" }] };
+    const saved = [intro, voice, question, answer];
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: saved.map((message) => JSON.stringify(message)),
+    });
+    renderChat();
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce(), { timeout: 4000 });
+    const update = chat.setMessages.mock.calls[0]![0];
+    expect(update([intro, question])).toEqual(saved);
+    const streaming = { ...answer, parts: [{ type: "text", text: "Here" }] };
+    const local = [intro, question, streaming];
+    expect(chat.setMessages.mock.calls[0]![1]).toEqual({ savedTranscript: saved });
+    expect(update(local)).toEqual(saved);
+    const followUp = { ...question, id: "follow-up" };
+    expect(update([...local, followUp])).toEqual([...saved, followUp]);
+  });
+
+  it.each(["before", "after"])(
+    "keeps a withdrawn question out when a pending transcript merges %s undo",
+    async (order) => {
+      const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+      const otherQuestion = { ...question, id: "other-tab" };
+      const otherAnswer = { ...answer, metadata: { replyTo: otherQuestion.id } };
+      const lateAnswer = { ...answer, id: "late", metadata: { replyTo: question.id } };
+      // The other tab's answer arrives immediately after our withdrawn question.
+      const saved = [intro, voice, otherQuestion, question, otherAnswer, lateAnswer];
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      getConversation.mockImplementation(async () => {
+        await gate;
+        return { conversation, serializedMessages: saved.map((message) => JSON.stringify(message)) };
+      });
+      const { rerender } = renderChat();
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      chat.messages = [intro, question];
+      chat.status = "streaming";
+      rerender();
+      release();
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      const [merge, options] = chat.setMessages.mock.calls[0]!;
+      expect(options).toEqual({ savedTranscript: saved });
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledTimes(2));
+      const undo = chat.setMessages.mock.calls[1]![0];
+      const messages = order === "before" ? undo(merge(chat.messages)) : merge(undo(chat.messages));
+      expect(messages).toEqual([intro, voice, otherQuestion, otherAnswer]);
+      expect(screen.getByDisplayValue("What does he build?")).toBeTruthy();
+    },
+  );
 
   it("switches the chat to the call's conversation when it is a different one", async () => {
     const other = { ...conversation, id: "conv-2" };

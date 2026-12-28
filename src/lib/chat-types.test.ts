@@ -2,9 +2,8 @@ import type { UIMessage } from "ai";
 
 import { describe, expect, it } from "vitest";
 
+import { ChatConversationStateSchema, ChatRequestSchema } from "./chat-request";
 import {
-  ChatConversationStateSchema,
-  ChatRequestSchema,
   getTextFromMessage,
   hasRenderableMessageContent,
   MAX_MESSAGE_CHARS,

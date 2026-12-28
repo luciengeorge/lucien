@@ -1,7 +1,7 @@
 import type { ChatConversationState } from "#/lib/chat-types";
 
 import { fetchAuthQuery } from "#/lib/auth-server";
-import { ConversationIdSchema } from "#/lib/chat-types";
+import { ConversationIdSchema } from "#/lib/chat-request";
 import { createConversationWithIntro } from "#/lib/conversation-intro.server";
 import { getConversationSession } from "#/lib/conversation-session.server";
 import { getOrCreateCorrelationId } from "#/lib/correlation-id";

@@ -19,8 +19,9 @@ const chat: { messages: UIMessage[]; setMessages: ReturnType<typeof vi.fn>; stat
   setMessages: vi.fn(),
   status: "ready",
 };
-vi.mock("@ai-sdk/react", () => ({
-  useChat: () => ({ ...chat, clearError: vi.fn(), regenerate: vi.fn(), sendMessage: vi.fn(), stop: vi.fn() }),
+vi.mock("./use-chat-engine", () => ({
+  warmChatEngine: vi.fn(),
+  useChatEngine: () => ({ ...chat, clearError: vi.fn(), regenerate: vi.fn(), sendMessage: vi.fn(), stop: vi.fn() }),
 }));
 
 const resumeOrStartConversation = vi.fn<() => Promise<ChatConversationState>>();

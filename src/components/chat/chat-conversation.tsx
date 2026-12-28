@@ -1,4 +1,5 @@
 import type { ChatConversationState } from "#/lib/chat-types";
+import type { UIMessage } from "ai";
 
 import {
   MessageScroller,
@@ -13,9 +14,7 @@ import { getTextFromMessage, hasRenderableMessageContent, parseSerializedMessage
 import { getConversation } from "#/lib/functions/get-conversation";
 import { resumeOrStartConversation, startNewConversation } from "#/lib/functions/start-new-conversation";
 import { checkVoiceResting } from "#/lib/functions/start-voice-call";
-import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { DefaultChatTransport } from "ai";
 import { Fragment, lazy, startTransition, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ChatComposerHandle } from "./chat-composer-block";
@@ -41,12 +40,28 @@ import {
 } from "./chat-voice-screen";
 import { isVoiceEnabled, releaseUnusedCall, requestVoiceCall, waitForConversation } from "./chat-voice-start";
 import { buildVoiceContext, waitForVoiceTranscript } from "./chat-voice.utils";
-import { createRateLimitAwareFetch, entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
+import { entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
 import { createPoofSignals, PoofSignalsContext } from "./poof-signals";
+import { useChatEngine, warmChatEngine } from "./use-chat-engine";
 
 const VOICE_RESTING_QUERY_KEY = ["voice-resting"];
 const loadVoiceCall = () => import("./chat-voice-call");
 const ChatVoiceCall = lazy(loadVoiceCall);
+
+function replyLength(message: UIMessage | undefined) {
+  if (message?.role !== "assistant") return 0;
+  return message.parts.reduce((total, part) => (part.type === "text" ? total + part.text.length : total), 0);
+}
+
+function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlySet<string>) {
+  if (!withdrawn.size) return messages;
+  return messages.filter(({ id, role, metadata }) => {
+    if (withdrawn.has(id)) return false;
+    // Replies from other tabs can land between a question and its answer.
+    if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return true;
+    return typeof metadata.replyTo !== "string" || !withdrawn.has(metadata.replyTo);
+  });
+}
 
 export function ChatConversation({
   chatState,
@@ -58,11 +73,13 @@ export function ChatConversation({
   const { capture } = useAnalytics();
   const [poofSignals] = useState(createPoofSignals);
   // Replies the visitor stopped, by id: they stay marked as stopped and never read as generating again.
-  // State, not a ref like `stopRequestedRef` below, because the transcript has to re-render.
+  // State, not a ref like `stoppedLengthRef` below, because the transcript has to re-render.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
-  const lastCompletedMessageIdRef = useRef<string | null>(null);
+  // ChatPage remounts this component when the active conversation changes.
+  const withdrawnIdsRef = useRef(new Set<string>());
+  const activeTurnRef = useRef<string | undefined>(undefined);
   // A stopped reply settles to "ready" like a finished one; this keeps it out of the completion metrics.
-  const stopRequestedRef = useRef(false);
+  const stoppedLengthRef = useRef<number | null>(null);
   const initialMessages = useMemo(
     () => parseSerializedMessages(chatState.serializedMessages),
     [chatState.serializedMessages],
@@ -97,22 +114,17 @@ export function ChatConversation({
     startConversation({ fresh: false });
   }, [chatState.conversation, startConversation]);
 
-  const { clearError, messages, regenerate, sendMessage, setMessages, status, stop } = useChat({
-    id: chatState.conversation?.id ?? "new-conversation",
-    messages: initialMessages,
-    transport: new DefaultChatTransport({
-      api: "/api/chat",
-      fetch: createRateLimitAwareFetch(fetch, () => capture(AnalyticsEvent.chatRateLimited)),
-      prepareSendMessagesRequest: ({ id, messages }) => ({
-        body: {
-          id,
-          message: messages[messages.length - 1],
-        },
-      }),
-    }),
-  });
-
-  const visibleMessages = messages;
+  const {
+    clearError,
+    messages: visibleMessages,
+    regenerate,
+    sendMessage,
+    setMessages,
+    status,
+    stop,
+    start,
+    failed,
+  } = useChatEngine(chatState.conversation?.id, initialMessages, () => capture(AnalyticsEvent.chatRateLimited));
   const hasVisibleUserMessage = visibleMessages.some((message) => message.role === "user");
   const showIntroPlaceholder = visibleMessages.length === 0;
   const showStarterPrompts = !hasVisibleUserMessage && !showIntroPlaceholder;
@@ -120,6 +132,16 @@ export function ChatConversation({
     !showIntroPlaceholder && status !== "ready" && status !== "error" && visibleMessages.at(-1)?.role === "user";
 
   useEffect(() => {
+    const id = chatState.conversation?.id;
+    if (status === "submitted" || status === "streaming") {
+      activeTurnRef.current = id;
+      return;
+    }
+    // A bootstrapped intro, resumed history or a voice transcript is not a new text reply.
+    if (!id || activeTurnRef.current !== id) return;
+    activeTurnRef.current = undefined;
+    const stoppedLength = stoppedLengthRef.current;
+    stoppedLengthRef.current = null;
     if (status === "error") {
       capture(AnalyticsEvent.chatResponseFailed, {
         visible_message_count: visibleMessages.length,
@@ -127,39 +149,28 @@ export function ChatConversation({
       return;
     }
 
-    if (status !== "ready") return;
-
-    const lastAssistantMessage = [...visibleMessages].reverse().find((message) => message.role === "assistant");
-    // The intro or an earlier reply, when this turn produced no assistant message yet.
-    const newReply = lastAssistantMessage?.id === lastCompletedMessageIdRef.current ? undefined : lastAssistantMessage;
-    if (newReply) lastCompletedMessageIdRef.current = newReply.id;
-
-    const responseTextLength = (newReply?.parts ?? []).reduce((total, part) => {
-      if (part.type !== "text") return total;
-      return total + part.text.length;
-    }, 0);
-
-    // Checked before the "nothing new" return: a stop while "Thinking…" shows has no reply at all.
-    if (stopRequestedRef.current) {
-      stopRequestedRef.current = false;
+    // An unanswered question may already have been withdrawn by the time the
+    // stream settles. Use the length at Stop, even when it was zero.
+    if (stoppedLength !== null) {
       capture(AnalyticsEvent.chatResponseStopped, {
-        response_length: responseTextLength,
+        response_length: stoppedLength,
         visible_message_count: visibleMessages.length,
       });
       return;
     }
 
-    if (!newReply) return;
+    const newReply = visibleMessages.at(-1);
+    if (newReply?.role !== "assistant") return;
 
     capture(AnalyticsEvent.chatResponseCompleted, {
-      response_length: responseTextLength,
+      response_length: replyLength(newReply),
       visible_message_count: visibleMessages.length,
     });
 
     for (const { event, properties } of getSettledAssistantAnalyticsEvents(newReply.parts)) {
       capture(event, properties);
     }
-  }, [capture, status, visibleMessages]);
+  }, [capture, chatState.conversation?.id, status, visibleMessages]);
 
   const isReady = Boolean(chatState.conversation);
   // Read by a voice call that is waiting for the conversation, long after the render that started it.
@@ -170,22 +181,25 @@ export function ChatConversation({
   }, [conversationStatus]);
   const isStreaming = status === "submitted" || status === "streaming";
   // A message sent before the conversation exists waits here, shown as sent,
-  // and goes out once `useChat` is bound to the real conversation id.
+  // and goes out once the engine is bound to the real conversation id.
   const [queuedMessage, setQueuedMessage] = useState<string | null>(null);
   const isBusy = isStreaming || queuedMessage !== null;
 
   useEffect(() => {
-    if (!isReady || queuedMessage === null) return;
+    if (!isReady || !sendMessage || queuedMessage === null) return;
     setQueuedMessage(null);
+    activeTurnRef.current = chatState.conversation?.id;
     void sendMessage({ text: queuedMessage });
-  }, [isReady, queuedMessage, sendMessage]);
+  }, [isReady, queuedMessage, sendMessage, chatState.conversation?.id]);
 
   const sendOrQueue = async (text: string) => {
-    stopRequestedRef.current = false;
-    if (!isReady) {
+    stoppedLengthRef.current = null;
+    if (!isReady || !sendMessage) {
+      start();
       setQueuedMessage(text);
       return;
     }
+    activeTurnRef.current = chatState.conversation?.id;
     await sendMessage({ text });
   };
 
@@ -197,8 +211,8 @@ export function ChatConversation({
       setQueuedMessage(null);
       return;
     }
-    stopRequestedRef.current = true;
     const last = visibleMessages.at(-1);
+    stoppedLengthRef.current = replyLength(last);
     if (last?.role === "assistant") setStoppedReplyIds((ids) => new Set(ids).add(last.id));
     // Stopped before any answer: the visitor most likely sent too early or wants to rephrase, so the
     // question comes back to the composer (undo send). The server withdraws its stored copy too.
@@ -206,10 +220,15 @@ export function ChatConversation({
     // that never reached us make it keep its copy, as when the abort never reaches it at all.
     const question = last?.role === "assistant" ? visibleMessages.at(-2) : last;
     const answered = last?.role === "assistant" && hasRenderableMessageContent(last);
-    void Promise.resolve(stop()).then(() => {
+    // Mark the turn before stop can settle the stream and release a deferred transcript.
+    const withdrawn = withdrawnIdsRef.current;
+    if (!answered && question?.role === "user") {
+      withdrawn.add(question.id);
+      if (last?.role === "assistant") withdrawn.add(last.id);
+    }
+    void Promise.resolve(stop?.()).then(() => {
       if (answered || question?.role !== "user") return;
-      const withdrawn = new Set([question.id, last?.id]);
-      setMessages((current) => current.filter((message) => !withdrawn.has(message.id)));
+      setMessages((current) => withoutWithdrawnTurns(current, withdrawn));
       composerRef.current?.restore(getTextFromMessage(question));
     });
   };
@@ -325,7 +344,20 @@ export function ChatConversation({
         });
         return;
       }
-      setMessages(parseSerializedMessages(state.serializedMessages));
+      const saved = parseSerializedMessages(state.serializedMessages);
+      setMessages(
+        (current) => {
+          // Keep the saved order and complete replies, including those received
+          // before a disconnect. A retry can reuse a pre-call question ID
+          // that the server hadn't stored when it took this snapshot.
+          const merged = new Map(saved.map((message) => [message.id, message]));
+          for (const message of current) {
+            if (!merged.has(message.id)) merged.set(message.id, message);
+          }
+          return withoutWithdrawnTurns([...merged.values()], withdrawnIdsRef.current);
+        },
+        { savedTranscript: saved },
+      );
     });
   };
 
@@ -398,9 +430,10 @@ export function ChatConversation({
                       />
                     </MessageScrollerItem>
                   )}
-                  {showPendingReply || (queuedMessage !== null && !hasConversationStartFailed) ? (
+                  {showPendingReply || (queuedMessage !== null && !failed && !hasConversationStartFailed) ? (
                     <ChatPendingReply isFirst={false} />
                   ) : null}
+                  {queuedMessage !== null && failed && isReady ? <ChatSendFailed withPoof onRetry={start} /> : null}
                   {hasConversationStartFailed && !isReady ? (
                     <ChatSendFailed withPoof onRetry={() => startConversation({ fresh: false })} />
                   ) : null}
@@ -418,8 +451,9 @@ export function ChatConversation({
                     <ChatSendFailed
                       withPoof={visibleMessages.at(-1)?.role !== "assistant"}
                       onRetry={() => {
-                        clearError();
-                        void regenerate();
+                        clearError?.();
+                        activeTurnRef.current = chatState.conversation?.id;
+                        void regenerate?.();
                       }}
                     />
                   ) : null}
@@ -435,7 +469,7 @@ export function ChatConversation({
             </div>
           ) : null}
 
-          <div className="sticky bottom-0 z-10">
+          <div className="sticky bottom-0 z-10" onInputCapture={warmChatEngine}>
             <div className="relative mx-auto w-full max-w-3xl px-4 sm:px-6">
               <div className="bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/75">
                 <ChatComposerBlock

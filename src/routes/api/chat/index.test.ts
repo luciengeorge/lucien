@@ -163,7 +163,7 @@ describe("POST /api/chat", () => {
       );
     });
 
-    it("persists the assistant message when the stream's onFinish callback runs", async () => {
+    it("links a persisted assistant reply to the question that started its stream", async () => {
       let captured: UIMessageStreamOnFinishCallback<UIMessage> | undefined;
       vi.mocked(streamText, { partial: true }).mockReturnValue({
         toUIMessageStreamResponse: (options?: { onFinish?: UIMessageStreamOnFinishCallback<UIMessage> }) => {
@@ -178,11 +178,20 @@ describe("POST /api/chat", () => {
         parts: [{ text: "hi", type: "text" }],
         role: "assistant",
       };
-      await captured?.({ isAborted: false, isContinuation: false, messages: [], responseMessage });
+      await captured?.({
+        finishReason: "stop",
+        isAborted: false,
+        isContinuation: false,
+        messages: [],
+        responseMessage,
+      });
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify(responseMessage),
+        messageJson: JSON.stringify({
+          ...responseMessage,
+          metadata: { replyTo: validBody.message.id, complete: true },
+        }),
         sessionId: "sess-1",
       });
     });
@@ -207,11 +216,20 @@ describe("POST /api/chat", () => {
         parts: [{ text: "Yes - I've sent your message, 2020-2024.", type: "text" }],
         role: "assistant",
       };
-      await captured?.({ isAborted: false, isContinuation: false, messages: [], responseMessage });
+      await captured?.({
+        finishReason: "stop",
+        isAborted: false,
+        isContinuation: false,
+        messages: [],
+        responseMessage,
+      });
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify(sanitizedMessage),
+        messageJson: JSON.stringify({
+          ...sanitizedMessage,
+          metadata: { replyTo: validBody.message.id, complete: true },
+        }),
         sessionId: "sess-1",
       });
     });
@@ -274,28 +292,44 @@ describe("POST /api/chat", () => {
       });
     });
 
-    it("keeps the question when a stopped reply had already written something", async () => {
-      let captured: UIMessageStreamOnFinishCallback<UIMessage> | undefined;
-      vi.mocked(streamText, { partial: true }).mockReturnValue({
-        toUIMessageStreamResponse: (options?: { onFinish?: UIMessageStreamOnFinishCallback<UIMessage> }) => {
-          captured = options?.onFinish;
-          return new Response("stream", { status: 200 });
-        },
-      });
+    it.each([
+      { isAborted: true, finishReason: "stop" as const },
+      { isAborted: false, finishReason: "error" as const },
+      { isAborted: false, finishReason: "length" as const },
+      { isAborted: false, finishReason: undefined },
+    ])(
+      "keeps the question and marks interrupted text incomplete ($isAborted, $finishReason)",
+      async ({ isAborted, finishReason }) => {
+        let captured: UIMessageStreamOnFinishCallback<UIMessage> | undefined;
+        vi.mocked(streamText, { partial: true }).mockReturnValue({
+          toUIMessageStreamResponse: (options?: { onFinish?: UIMessageStreamOnFinishCallback<UIMessage> }) => {
+            captured = options?.onFinish;
+            return new Response("stream", { status: 200 });
+          },
+        });
 
-      await invokePost(postRequest(validBody));
-      await captured?.({
-        isAborted: true,
-        isContinuation: false,
-        messages: [],
-        responseMessage: { id: "asst-1", parts: [{ text: "Lucien is", type: "text" }], role: "assistant" },
-      });
+        await invokePost(postRequest(validBody));
+        const responseMessage: UIMessage = {
+          id: "asst-1",
+          parts: [{ text: "Lucien is", type: "text" }],
+          role: "assistant",
+        };
+        await captured?.({ isAborted, finishReason, isContinuation: false, messages: [], responseMessage });
 
-      expect(vi.mocked(fetchAuthMutation)).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ uiMessageId: "m1" }),
-      );
-    });
+        expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
+          conversationId: "conv-123",
+          messageJson: JSON.stringify({
+            ...responseMessage,
+            metadata: { replyTo: validBody.message.id, complete: false },
+          }),
+          sessionId: "sess-1",
+        });
+        expect(vi.mocked(fetchAuthMutation)).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ uiMessageId: "m1" }),
+        );
+      },
+    );
 
     it("keeps the function alive until the turn is saved, since Stop now terminates it on Vercel", async () => {
       // With supportsCancellation, a visitor's Stop terminates the function; only work handed to
@@ -426,7 +460,11 @@ describe("POST /api/chat", () => {
         reply: "I don't know that one.",
         signal: expect.any(AbortSignal),
       });
-      expect(reply.out.map(({ metadata }) => metadata)).toEqual([undefined, undefined, { mood: "sheepish" }]);
+      expect(reply.out.map(({ metadata }) => metadata)).toEqual([
+        undefined,
+        undefined,
+        { mood: "sheepish", replyTo: validBody.message.id, complete: true },
+      ]);
     });
 
     it("streams the words without waiting for the mood", async () => {
@@ -446,7 +484,10 @@ describe("POST /api/chat", () => {
       resolveMood("happy");
       await finishing;
       await reply.end();
-      expect(reply.out.at(-1)).toEqual({ metadata: { mood: "happy" }, part: finish("stop") });
+      expect(reply.out.at(-1)).toEqual({
+        metadata: { mood: "happy", replyTo: validBody.message.id, complete: true },
+        part: finish("stop"),
+      });
     });
 
     it("finishes the reply untouched, with no mood, when classifying fails or times out", async () => {
@@ -457,7 +498,7 @@ describe("POST /api/chat", () => {
 
       expect(reply.out).toEqual([
         { metadata: undefined, part: delta("Hello.") },
-        { metadata: undefined, part: finish("stop") },
+        { metadata: { replyTo: validBody.message.id, complete: true }, part: finish("stop") },
       ]);
     });
 
@@ -465,6 +506,7 @@ describe("POST /api/chat", () => {
       const errored = await openReply();
       for (const part of [delta("Hel"), finish("error")]) await errored.write(part);
       await errored.end();
+      expect(errored.out.at(-1)?.metadata).toBeUndefined();
       vi.mocked(streamText).mockClear();
 
       const wordless = await openReply();
@@ -485,6 +527,7 @@ describe("POST /api/chat", () => {
 
       await invokePost(postRequest(validBody));
       await captured?.({
+        finishReason: "stop",
         isAborted: false,
         isContinuation: false,
         messages: [],
@@ -498,7 +541,12 @@ describe("POST /api/chat", () => {
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify({ id: "asst-1", parts: [{ text: "Hi there.", type: "text" }], role: "assistant" }),
+        messageJson: JSON.stringify({
+          id: "asst-1",
+          metadata: { replyTo: validBody.message.id, complete: true },
+          parts: [{ text: "Hi there.", type: "text" }],
+          role: "assistant",
+        }),
         sessionId: "sess-1",
       });
     });

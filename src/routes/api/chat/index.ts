@@ -2,8 +2,8 @@ import type { Mood } from "#/lib/chat/mood";
 import type { TextStreamPart, ToolSet, UIMessage } from "ai";
 
 import { fetchAuthMutation, fetchAuthQuery } from "#/lib/auth-server";
+import { ChatRequestSchema } from "#/lib/chat-request";
 import {
-  ChatRequestSchema,
   getTextFromMessage,
   hasRenderableMessageContent,
   MAX_HISTORY_MESSAGES,
@@ -60,16 +60,14 @@ function cleanReplyStream(onReply: (reply: string) => Promise<void>) {
 }
 
 /** The mood only shows on the face as the reply arrives, so it is not kept. */
-function withoutMood(metadata: unknown): unknown {
-  if (typeof metadata !== "object" || metadata === null || !("mood" in metadata)) return metadata;
-  const { mood: _mood, ...rest } = metadata;
-  return Object.keys(rest).length > 0 ? rest : undefined;
-}
-
-function sanitizeMessageForPersistence(message: UIMessage): UIMessage {
+function sanitizeMessageForPersistence(message: UIMessage, replyTo: string, complete: boolean): UIMessage {
+  const { mood: _mood, ...metadata } = {
+    mood: undefined,
+    ...(typeof message.metadata === "object" ? message.metadata : {}),
+  };
   return {
     ...message,
-    metadata: withoutMood(message.metadata),
+    metadata: { ...metadata, replyTo, complete },
     parts: message.parts.map((part) => (part.type === "text" ? { ...part, text: stripDashes(part.text) } : part)),
   };
 }
@@ -195,8 +193,12 @@ export const Route = createFileRoute("/api/chat/")({
 
         return result.toUIMessageStreamResponse({
           generateMessageId: generateId,
-          messageMetadata: ({ part }) => (part.type === "finish" && mood ? { mood } : undefined),
-          onFinish: async ({ isAborted, responseMessage }) => {
+          messageMetadata: ({ part }) => {
+            if (part.type !== "finish" || part.finishReason !== "stop") return undefined;
+            // A voice snapshot can predate persistence of a successful retry.
+            return { replyTo: message.id, complete: true, ...(mood ? { mood } : {}) };
+          },
+          onFinish: async ({ finishReason, isAborted, responseMessage }) => {
             try {
               await userMessageWrite;
               if (!hasRenderableMessageContent(responseMessage)) {
@@ -214,12 +216,15 @@ export const Route = createFileRoute("/api/chat/")({
                 logger.warn("chat response empty persisted-skip", { conversationId: id, requestId });
                 return;
               }
+              // Aborted streams can still yield useful text. Only a normal finish
+              // confirms that a saved answer can replace the visitor's retry.
+              const complete = !isAborted && finishReason === "stop";
               // Belt-and-suspenders: the stream transform already strips dashes from what
               // onFinish receives, but sanitize again before persisting so the stored
               // message stays dash-free even if the stream pipeline changes.
               await fetchAuthMutation(api.conversations.upsertConversationMessage, {
                 conversationId: id,
-                messageJson: JSON.stringify(sanitizeMessageForPersistence(responseMessage)),
+                messageJson: JSON.stringify(sanitizeMessageForPersistence(responseMessage, message.id, complete)),
                 sessionId,
               });
               logger.info("chat response completed", {
