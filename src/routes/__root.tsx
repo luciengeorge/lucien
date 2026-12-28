@@ -1,6 +1,6 @@
 import type { Toast } from "#/lib/toast";
 import type { QueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 import { GlobalLoading } from "#/components/global-loading";
 import { NotFound } from "#/components/not-found";
@@ -24,7 +24,13 @@ import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
-const WebMcpTools = lazy(async () => ({ default: (await import("#/components/webmcp-tools")).WebMcpTools }));
+const WebMcpTools = lazy<ComponentType>(() =>
+  import("#/components/webmcp-tools").then(
+    ({ WebMcpTools }) => ({ default: WebMcpTools }),
+    // An unavailable optional tool bundle must never replace the route.
+    () => ({ default: () => null }),
+  ),
+);
 
 interface MyRouterContext {
   queryClient: QueryClient;

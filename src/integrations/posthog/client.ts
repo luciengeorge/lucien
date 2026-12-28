@@ -10,17 +10,18 @@ let initPromise: Promise<PostHog | null> | null = null;
 const posthogKey = import.meta.env.VITE_POSTHOG_KEY;
 const posthogHost = import.meta.env.VITE_POSTHOG_HOST;
 export const analyticsEnabled = Boolean(import.meta.env.PROD && posthogKey);
-let userId: string | undefined;
+let identity: { authenticated: boolean; user_id?: string } | undefined;
 const pending: Array<{ event: string; properties: Record<string, unknown> }> = [];
 
 export function setAnalyticsUser(id: string | undefined) {
-  userId = id;
+  identity = id ? { authenticated: true, user_id: id } : { authenticated: false };
 }
 
 // Keep early events in memory only, with the path, time and identity at capture.
 export function captureEvent(event: string, properties: Record<string, unknown>) {
   if (!analyticsEnabled || typeof window === "undefined") return;
-  const entry = { ...properties, authenticated: Boolean(userId), user_id: userId };
+  // Unknown while the first session request is pending. Only a resolved guest is anonymous.
+  const entry = { ...properties, ...identity };
   if (instance) instance.capture(event, entry);
   else if (pending.length < 50) pending.push({ event, properties: entry });
 }

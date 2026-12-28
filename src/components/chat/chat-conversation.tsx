@@ -59,7 +59,7 @@ export function ChatConversation({
   // Replies the visitor stopped, by id: they stay marked as stopped and never read as generating again.
   // State, not a ref like `stopRequestedRef` below, because the transcript has to re-render.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
-  const lastCompletedMessageIdRef = useRef<string | null>(null);
+  const activeTurnRef = useRef<string | undefined>(undefined);
   // A stopped reply settles to "ready" like a finished one; this keeps it out of the completion metrics.
   const stopRequestedRef = useRef(false);
   const initialMessages = useMemo(
@@ -114,6 +114,14 @@ export function ChatConversation({
     !showIntroPlaceholder && status !== "ready" && status !== "error" && visibleMessages.at(-1)?.role === "user";
 
   useEffect(() => {
+    const id = chatState.conversation?.id;
+    if (status === "submitted" || status === "streaming") {
+      activeTurnRef.current = id;
+      return;
+    }
+    // A bootstrapped intro, resumed history or a voice transcript is not a new text reply.
+    if (!id || activeTurnRef.current !== id) return;
+    activeTurnRef.current = undefined;
     if (status === "error") {
       capture(AnalyticsEvent.chatResponseFailed, {
         visible_message_count: visibleMessages.length,
@@ -121,13 +129,8 @@ export function ChatConversation({
       return;
     }
 
-    if (status !== "ready") return;
-
-    const lastAssistantMessage = [...visibleMessages].reverse().find((message) => message.role === "assistant");
-    // The intro or an earlier reply, when this turn produced no assistant message yet.
-    const newReply = lastAssistantMessage?.id === lastCompletedMessageIdRef.current ? undefined : lastAssistantMessage;
-    if (newReply) lastCompletedMessageIdRef.current = newReply.id;
-
+    const last = visibleMessages.at(-1);
+    const newReply = last?.role === "assistant" ? last : undefined;
     const responseTextLength = (newReply?.parts ?? []).reduce((total, part) => {
       if (part.type !== "text") return total;
       return total + part.text.length;
@@ -153,7 +156,7 @@ export function ChatConversation({
     for (const { event, properties } of getSettledAssistantAnalyticsEvents(newReply.parts)) {
       capture(event, properties);
     }
-  }, [capture, status, visibleMessages]);
+  }, [capture, chatState.conversation?.id, status, visibleMessages]);
 
   const isReady = Boolean(chatState.conversation);
   // Read by a voice call that is waiting for the conversation, long after the render that started it.
@@ -171,8 +174,9 @@ export function ChatConversation({
   useEffect(() => {
     if (!isReady || !sendMessage || queuedMessage === null) return;
     setQueuedMessage(null);
+    activeTurnRef.current = chatState.conversation?.id;
     void sendMessage({ text: queuedMessage });
-  }, [isReady, queuedMessage, sendMessage]);
+  }, [isReady, queuedMessage, sendMessage, chatState.conversation?.id]);
 
   const sendOrQueue = async (text: string) => {
     stopRequestedRef.current = false;
@@ -181,6 +185,7 @@ export function ChatConversation({
       setQueuedMessage(text);
       return;
     }
+    activeTurnRef.current = chatState.conversation?.id;
     await sendMessage({ text });
   };
 
@@ -320,7 +325,15 @@ export function ChatConversation({
         });
         return;
       }
-      setMessages(parseSerializedMessages(state.serializedMessages));
+      // Text can arrive while the webhook is saving the call. Keep the latest
+      // local copies of those messages, including any streaming reply.
+      const saved = parseSerializedMessages(state.serializedMessages);
+      const before = new Set(visibleMessages.map((message) => message.id));
+      setMessages((current) => {
+        const newer = current.filter((message) => !before.has(message.id));
+        const local = new Set(newer.map((message) => message.id));
+        return [...saved.filter((message) => !local.has(message.id)), ...newer];
+      });
     });
   };
 
@@ -415,6 +428,7 @@ export function ChatConversation({
                       withPoof={visibleMessages.at(-1)?.role !== "assistant"}
                       onRetry={() => {
                         clearError?.();
+                        activeTurnRef.current = chatState.conversation?.id;
                         void regenerate?.();
                       }}
                     />

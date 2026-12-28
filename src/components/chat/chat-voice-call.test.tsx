@@ -492,7 +492,11 @@ describe("voice call", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Saving your call…").closest('[role="status"]')?.className).toContain("text-center");
-    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledWith([intro, said]), { timeout: 4000 });
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce(), { timeout: 4000 });
+    const update = chat.setMessages.mock.calls[0]![0];
+    const question = { ...said, id: "typed", metadata: undefined };
+    expect(update([intro])).toEqual([intro, said]);
+    expect(update([intro, question])).toEqual([intro, said, question]);
     expect(getConversation).toHaveBeenCalledTimes(2);
     expect(getConversation).toHaveBeenCalledWith({ data: { conversationId: "conv-1" } });
     // Read-only: a blip must never start a fresh conversation and move the visitor onto it.

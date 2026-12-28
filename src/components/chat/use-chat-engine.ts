@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
 
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
 
@@ -47,10 +47,18 @@ export function useChatEngine(id: string | undefined, initial: UIMessage[], onRa
     () => chat?.status ?? "ready",
     () => "ready" as const,
   );
+  // Delayed transcript and stop callbacks can predate the current SDK instance.
+  const latest = useRef({ id, chat, history });
+  useLayoutEffect(() => {
+    latest.current = { id, chat, history };
+  }, [id, chat, history]);
+
   function setMessages(next: UIMessage[] | ((messages: UIMessage[]) => UIMessage[])) {
-    const value = typeof next === "function" ? next(chat?.messages ?? history) : next;
-    if (chat) chat.messages = value;
-    else if (id) setTranscript({ id, messages: value });
+    const current = latest.current;
+    if (!id || current.id !== id) return;
+    const value = typeof next === "function" ? next(current.chat?.messages ?? current.history) : next;
+    if (current.chat) current.chat.messages = value;
+    else setTranscript({ id, messages: value });
   }
 
   return {

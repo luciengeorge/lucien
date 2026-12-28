@@ -104,6 +104,17 @@ it("restores a stopped question ahead of the next draft and never sends it", () 
 });
 
 describe("ChatConversation reply analytics", () => {
+  it("ignores the static intro, saved intro and resumed replies", () => {
+    chat.status = "ready";
+    chat.messages = [{ ...partialReply, id: "static" }];
+    const { rerender } = renderConversation();
+    chat.messages = [{ ...partialReply, id: "saved" }];
+    rerender();
+    chat.messages = [user, partialReply];
+    rerender();
+    expect(capturedEvents()).not.toContain("chat_response_completed");
+  });
+
   it("records a reply that finishes as completed", () => {
     chat.messages = [user, partialReply];
     chat.status = "streaming";

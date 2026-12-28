@@ -22,9 +22,10 @@ it("delivers early events once with their original identity and keeps cookieless
   );
   expect(sdk.capture).toHaveBeenCalledExactlyOnceWith("portfolio_viewed", {
     path: "/",
-    authenticated: false,
-    user_id: undefined,
   });
   captureEvent("user_logged_in", {});
   expect(sdk.capture).toHaveBeenLastCalledWith("user_logged_in", { authenticated: true, user_id: "viewer" });
+  setAnalyticsUser(undefined);
+  captureEvent("portfolio_viewed", {});
+  expect(sdk.capture).toHaveBeenLastCalledWith("portfolio_viewed", { authenticated: false });
 });

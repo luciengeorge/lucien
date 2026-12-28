@@ -52,3 +52,20 @@ it("preserves voice updates made before a text engine exists", async () => {
   act(() => result.current.setMessages((messages) => messages.slice(0, 1)));
   expect(result.current.messages).toEqual([intro]);
 });
+
+it("routes a late transcript update to the live engine for the original conversation only", async () => {
+  const { result, rerender } = renderHook((id: string) => useChatEngine(id, [intro], vi.fn()), {
+    initialProps: "voice",
+  });
+  const delayedUpdate = result.current.setMessages;
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  const question: UIMessage = { id: "typed", role: "user", parts: [{ type: "text", text: "hello" }] };
+  const voice: UIMessage = { ...intro, id: "voice" };
+  act(() => result.current.setMessages([intro, question]));
+  act(() => delayedUpdate((current) => [intro, voice, ...current.slice(1)]));
+  expect(result.current.messages).toEqual([intro, voice, question]);
+  rerender("other");
+  act(() => delayedUpdate([voice]));
+  expect(result.current.messages).toEqual([intro]);
+});
