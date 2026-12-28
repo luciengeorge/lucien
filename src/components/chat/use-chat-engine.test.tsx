@@ -153,3 +153,29 @@ it.each([true, false])("only clears a failed send if the saved reply belongs to 
     expect(result.current.messages).toEqual([intro, answer, question]);
   }
 });
+
+it("retries a server-only partial answer without orphaning it or dropping another tab's reply", async () => {
+  const request = vi.fn(async (_url: unknown, _options: RequestInit) => new Response("offline", { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  expect(result.current.status).toBe("error");
+  const question = result.current.messages.at(-1)!;
+  const partial: UIMessage = { ...intro, id: "partial", metadata: { replyTo: question.id, complete: false } };
+  const earlier = { ...partial, id: "previous-attempt" };
+  const other = { ...intro, id: "other", metadata: { replyTo: "other-tab", complete: true } };
+  const saved = [intro, question, earlier, partial, other];
+  act(() => result.current.setMessages(saved, { savedTranscript: saved }));
+  expect(result.current.status).toBe("error");
+  expect(result.current.messages).toEqual([intro, other, question, partial]);
+  await act(async () => {
+    result.current.clearError?.();
+    await result.current.regenerate?.();
+  });
+  expect(JSON.parse(String(request.mock.calls[1]![1].body)).message).toEqual(question);
+  expect(result.current.messages).toEqual([intro, other, question]);
+});

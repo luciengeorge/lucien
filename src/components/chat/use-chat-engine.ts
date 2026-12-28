@@ -25,22 +25,33 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
     engine.messages = merged;
     return;
   }
-  // The server also persists interrupted text. An ID match alone only
-  // identifies the turn, it doesn't establish that the answer finished.
-  const recovered = saved.some(({ id, role, metadata }) => {
-    if (role !== "assistant" || !metadata || typeof metadata !== "object") return false;
-    if (!("complete" in metadata) || metadata.complete !== true) return false;
-    return partial ? id === partial.id : "replyTo" in metadata && metadata.replyTo === question.id;
-  });
+  // The connection can fail before the first chunk reaches this tab. The
+  // server may still have a partial answer, or several after repeated retries.
+  const replies = saved.filter(
+    ({ id, role, metadata }) =>
+      role === "assistant" &&
+      (id === partial?.id ||
+        (metadata && typeof metadata === "object" && "replyTo" in metadata && metadata.replyTo === question.id)),
+  );
+  const recovered = replies.find(
+    ({ id, metadata }) =>
+      (!partial || id === partial.id) &&
+      metadata &&
+      typeof metadata === "object" &&
+      "complete" in metadata &&
+      metadata.complete === true,
+  );
+  const replyIds = new Set(replies.map(({ id }) => id));
   if (recovered) {
-    engine.messages = merged;
+    engine.messages = merged.filter(({ id }) => id === recovered.id || !replyIds.has(id));
     engine.clearError();
     return;
   }
-  // regenerate() retries the tail. A voice turn or another tab's reply must
-  // never become the retry target or be truncated when the visitor tries again.
-  const others = merged.filter(({ id }) => id !== question.id && id !== partial?.id);
-  engine.messages = [...others, question, ...(partial ? [partial] : [])];
+  // regenerate() replaces only the last answer. Keep the failed turn together
+  // at the tail, leaving voice turns and replies from other tabs intact.
+  const retryReply = partial ?? replies.at(-1);
+  const others = merged.filter(({ id }) => id !== question.id && id !== partial?.id && !replyIds.has(id));
+  engine.messages = [...others, question, ...(retryReply ? [retryReply] : [])];
 }
 
 let loading: Promise<typeof import("./chat-engine")> | undefined;
