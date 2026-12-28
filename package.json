@@ -4,7 +4,12 @@
   "type": "module",
   "packageManager": "pnpm@10.33.0",
   "imports": {
-    "#/*": "./src/*"
+    "#/*": "./src/*",
+    "#log-reporter": {
+      "convex": "./src/lib/server-errors.ts",
+      "browser": "./src/lib/browser-errors.ts",
+      "default": "./src/lib/server-errors.ts"
+    }
   },
   "scripts": {
     "dev": "dotenv -e .env.local -- sh -c \"NODE_OPTIONS='--import ./instrument.server.mjs' vite dev --port 3000\"",

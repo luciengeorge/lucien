@@ -125,7 +125,7 @@
               },
               {
                 "group": ["@sentry/*"],
-                "message": "Sentry stays out of app code: server instrumentation was trimmed for edge-cacheability and fast cold starts. Log through #/lib/logger; Sentry wiring lives only in src/server.ts, src/start.ts, src/router.tsx (lazy client) and src/lib/logger.ts.",
+                "message": "Log through #/lib/logger. Keep Sentry imports confined to src/server.ts, src/start.ts and the browser and server error reporters in src/lib.",
               },
             ],
           },
@@ -133,7 +133,7 @@
       },
     },
     {
-      "files": ["src/server.ts", "src/start.ts", "src/router.tsx", "src/lib/logger.ts", "src/lib/logger.test.ts"],
+      "files": ["src/server.ts", "src/start.ts", "src/lib/browser-errors.ts", "src/lib/server-errors.ts", "src/lib/logger.test.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",

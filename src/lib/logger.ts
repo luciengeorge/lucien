@@ -1,6 +1,4 @@
-import * as Sentry from "@sentry/tanstackstart-react";
-
-import { reportBrowserError } from "./browser-errors";
+import { reportError } from "#log-reporter";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -74,12 +72,10 @@ function forwardErrorToSentry(message: string, meta?: LogMeta) {
     const rawError = meta && Object.values(meta).find((value): value is Error => value instanceof Error);
     const extra = meta ? redactMeta(meta) : undefined;
 
-    const capture = (sdk: typeof Sentry) => {
+    reportError((sdk) => {
       if (rawError) sdk.captureException(rawError, { extra });
       else sdk.captureMessage(message, { extra, level: "error" });
-    };
-    if (import.meta.env.SSR) capture(Sentry);
-    else reportBrowserError(capture);
+    });
   } catch {
     // Sentry must never break logging.
   }

@@ -15,7 +15,9 @@ export function getRouter() {
     defaultPreloadStaleTime: 0,
   });
 
-  if (!router.isServer) watchBrowserErrors();
+  if (!router.isServer && import.meta.env.PROD && import.meta.env.VITE_SENTRY_DSN) {
+    watchBrowserErrors({ dsn: import.meta.env.VITE_SENTRY_DSN, environment: import.meta.env.MODE });
+  }
 
   return router;
 }
