@@ -163,7 +163,7 @@ describe("POST /api/chat", () => {
       );
     });
 
-    it("persists the assistant message when the stream's onFinish callback runs", async () => {
+    it("links a persisted assistant reply to the question that started its stream", async () => {
       let captured: UIMessageStreamOnFinishCallback<UIMessage> | undefined;
       vi.mocked(streamText, { partial: true }).mockReturnValue({
         toUIMessageStreamResponse: (options?: { onFinish?: UIMessageStreamOnFinishCallback<UIMessage> }) => {
@@ -182,7 +182,7 @@ describe("POST /api/chat", () => {
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify(responseMessage),
+        messageJson: JSON.stringify({ ...responseMessage, metadata: { replyTo: validBody.message.id } }),
         sessionId: "sess-1",
       });
     });
@@ -211,7 +211,7 @@ describe("POST /api/chat", () => {
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify(sanitizedMessage),
+        messageJson: JSON.stringify({ ...sanitizedMessage, metadata: { replyTo: validBody.message.id } }),
         sessionId: "sess-1",
       });
     });
@@ -498,7 +498,12 @@ describe("POST /api/chat", () => {
 
       expect(vi.mocked(fetchAuthMutation)).toHaveBeenCalledWith(expect.anything(), {
         conversationId: "conv-123",
-        messageJson: JSON.stringify({ id: "asst-1", parts: [{ text: "Hi there.", type: "text" }], role: "assistant" }),
+        messageJson: JSON.stringify({
+          id: "asst-1",
+          metadata: { replyTo: validBody.message.id },
+          parts: [{ text: "Hi there.", type: "text" }],
+          role: "assistant",
+        }),
         sessionId: "sess-1",
       });
     });

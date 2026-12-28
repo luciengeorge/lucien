@@ -39,7 +39,7 @@ import {
   VoiceEndButton,
 } from "./chat-voice-screen";
 import { isVoiceEnabled, releaseUnusedCall, requestVoiceCall, waitForConversation } from "./chat-voice-start";
-import { buildVoiceContext, isVoiceMessage, waitForVoiceTranscript } from "./chat-voice.utils";
+import { buildVoiceContext, waitForVoiceTranscript } from "./chat-voice.utils";
 import { entryItemClassName, getSettledAssistantAnalyticsEvents } from "./chat.utils";
 import { createPoofSignals, PoofSignalsContext } from "./poof-signals";
 import { useChatEngine, warmChatEngine } from "./use-chat-engine";
@@ -55,17 +55,11 @@ function replyLength(message: UIMessage | undefined) {
 
 function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlySet<string>) {
   if (!withdrawn.size) return messages;
-  return messages.filter((message, index) => {
-    if (withdrawn.has(message.id)) return false;
-    // The server can finish a reply before its first chunk reaches this tab.
-    // Keep that reply with its withdrawn question, without hiding voice turns.
-    const previous = messages[index - 1];
-    return !(
-      previous?.role === "user" &&
-      withdrawn.has(previous.id) &&
-      message.role === "assistant" &&
-      !isVoiceMessage(message)
-    );
+  return messages.filter(({ id, role, metadata }) => {
+    if (withdrawn.has(id)) return false;
+    // Replies from other tabs can land between a question and its answer.
+    if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return true;
+    return typeof metadata.replyTo !== "string" || !withdrawn.has(metadata.replyTo);
   });
 }
 

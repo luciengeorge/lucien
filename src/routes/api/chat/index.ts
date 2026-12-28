@@ -60,16 +60,14 @@ function cleanReplyStream(onReply: (reply: string) => Promise<void>) {
 }
 
 /** The mood only shows on the face as the reply arrives, so it is not kept. */
-function withoutMood(metadata: unknown): unknown {
-  if (typeof metadata !== "object" || metadata === null || !("mood" in metadata)) return metadata;
-  const { mood: _mood, ...rest } = metadata;
-  return Object.keys(rest).length > 0 ? rest : undefined;
-}
-
-function sanitizeMessageForPersistence(message: UIMessage): UIMessage {
+function sanitizeMessageForPersistence(message: UIMessage, replyTo: string): UIMessage {
+  const { mood: _mood, ...metadata } = {
+    mood: undefined,
+    ...(typeof message.metadata === "object" ? message.metadata : {}),
+  };
   return {
     ...message,
-    metadata: withoutMood(message.metadata),
+    metadata: { ...metadata, replyTo },
     parts: message.parts.map((part) => (part.type === "text" ? { ...part, text: stripDashes(part.text) } : part)),
   };
 }
@@ -219,7 +217,7 @@ export const Route = createFileRoute("/api/chat/")({
               // message stays dash-free even if the stream pipeline changes.
               await fetchAuthMutation(api.conversations.upsertConversationMessage, {
                 conversationId: id,
-                messageJson: JSON.stringify(sanitizeMessageForPersistence(responseMessage)),
+                messageJson: JSON.stringify(sanitizeMessageForPersistence(responseMessage, message.id)),
                 sessionId,
               });
               logger.info("chat response completed", {

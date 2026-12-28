@@ -538,13 +538,18 @@ describe("voice call", () => {
     "keeps a withdrawn question out when a pending transcript merges %s undo",
     async (order) => {
       const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+      const otherQuestion = { ...question, id: "other-tab" };
+      const otherAnswer = { ...answer, metadata: { replyTo: otherQuestion.id } };
+      const lateAnswer = { ...answer, id: "late", metadata: { replyTo: question.id } };
+      // The other tab's answer arrives immediately after our withdrawn question.
+      const saved = [intro, voice, otherQuestion, question, otherAnswer, lateAnswer];
       let release = () => {};
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
       getConversation.mockImplementation(async () => {
         await gate;
-        return { conversation, serializedMessages: [intro, voice, question].map((message) => JSON.stringify(message)) };
+        return { conversation, serializedMessages: saved.map((message) => JSON.stringify(message)) };
       });
       const { rerender } = renderChat();
       await connect();
@@ -560,7 +565,7 @@ describe("voice call", () => {
       await waitFor(() => expect(chat.setMessages).toHaveBeenCalledTimes(2));
       const undo = chat.setMessages.mock.calls[1]![0];
       const messages = order === "before" ? undo(merge(chat.messages)) : merge(undo(chat.messages));
-      expect(messages).toEqual([intro, voice]);
+      expect(messages).toEqual([intro, voice, otherQuestion, otherAnswer]);
       expect(screen.getByDisplayValue("What does he build?")).toBeTruthy();
     },
   );
