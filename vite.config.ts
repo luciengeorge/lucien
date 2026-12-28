@@ -16,7 +16,10 @@ const config = defineConfig({
     tailwindcss(),
     // Tests live next to the routes they cover, but the generator treats every file under
     // src/routes as a route candidate and warns once per test file on every build.
-    tanstackStart({ router: { routeFileIgnorePattern: "\\.test\\.tsx?$" } }),
+    tanstackStart({
+      router: { routeFileIgnorePattern: "\\.test\\.tsx?$" },
+      server: { build: { inlineCss: true } },
+    }),
     nitro(),
     viteReact(),
     babel({ presets: [reactCompilerPreset()] }),

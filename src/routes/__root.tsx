@@ -16,7 +16,7 @@ import { getToast } from "#/lib/functions/get-toast";
 import { OG_IMAGE_URL, SITE_URL } from "#/lib/site-config";
 import { structuredData } from "#/lib/structured-data";
 import { cn } from "#/lib/utils";
-import appCss from "#/styles.css?url";
+import "#/styles.css";
 import geistLatin from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { HeadContent, Outlet, Scripts, createRootRouteWithContext, useRouterState } from "@tanstack/react-router";
@@ -138,10 +138,6 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
     ],
     links: [
       { rel: "preload", as: "font", type: "font/woff2", href: geistLatin, crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: appCss,
-      },
       {
         rel: "icon",
         type: "image/png",

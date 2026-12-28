@@ -62,6 +62,10 @@ test.describe("SiteNav (desktop)", () => {
     await expect(page).toHaveURL("/work");
     await nav.getByRole("link", { name: "Skills", exact: true }).click();
     await expect(page).toHaveURL("/skills");
+    await expect(page.locator("main")).toHaveCSS("display", "flex");
+    await nav.getByRole("link", { name: "Chat", exact: true }).click();
+    await expect(page).toHaveURL("/");
+    await expect(page.locator("main")).toHaveCSS("display", "flex");
   });
 });
 
