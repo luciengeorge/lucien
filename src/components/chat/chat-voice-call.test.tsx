@@ -14,11 +14,12 @@ vi.mock("#/lib/analytics", async (importOriginal) => ({
   useAnalytics: () => ({ capture }),
 }));
 
-const chat: { messages: UIMessage[]; setMessages: ReturnType<typeof vi.fn>; status: "ready" | "streaming" } = {
-  messages: [],
-  setMessages: vi.fn(),
-  status: "ready",
-};
+const chat: { messages: UIMessage[]; setMessages: ReturnType<typeof vi.fn>; status: "ready" | "streaming" | "error" } =
+  {
+    messages: [],
+    setMessages: vi.fn(),
+    status: "ready",
+  };
 vi.mock("./use-chat-engine", () => ({
   warmChatEngine: vi.fn(),
   useChatEngine: () => ({ ...chat, clearError: vi.fn(), regenerate: vi.fn(), sendMessage: vi.fn(), stop: vi.fn() }),
@@ -128,12 +129,15 @@ const granted = {
   token: "webrtc-token",
 };
 
-function renderChat(onConversationChange = vi.fn(), { voiceResting = false, withConversation = true } = {}) {
+function renderChat(
+  onConversationChange = vi.fn(),
+  { voiceResting = false, withConversation = true, serializedMessages = Array<string>() } = {},
+) {
   const client = new QueryClient();
   const ui = () => (
     <QueryClientProvider client={client}>
       <ChatConversation
-        chatState={{ conversation: withConversation ? conversation : null, serializedMessages: [], voiceResting }}
+        chatState={{ conversation: withConversation ? conversation : null, serializedMessages, voiceResting }}
         onConversationChange={onConversationChange}
       />
     </QueryClientProvider>
@@ -506,17 +510,202 @@ describe("voice call", () => {
     await waitFor(() => expect(screen.queryByText("Saving your call…")).toBeNull());
   });
 
+  it("drops a question withdrawn by another tab while keeping an unsaved local send", async () => {
+    chat.messages = [intro, question];
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    const local = { ...question, id: "new", parts: [{ type: "text" as const, text: "New question" }] };
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: [intro, voice].map((m) => JSON.stringify(m)),
+    });
+    renderChat(vi.fn(), { serializedMessages: chat.messages.map((m) => JSON.stringify(m)) });
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+    const [merge] = chat.setMessages.mock.calls[0]!;
+    expect(merge([intro, question, local])).toEqual([intro, voice, local]);
+  });
+
+  it.each(["answer", "receipt"])("recovers a question first seen on a previous call for a late %s", async (kind) => {
+    const { rerender } = renderChat();
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    const late: UIMessage = {
+      ...answer,
+      metadata: { replyTo: question.id, complete: kind === "answer" },
+      parts:
+        kind === "answer"
+          ? answer.parts
+          : [
+              {
+                type: "tool-contact_lucien",
+                toolCallId: "c",
+                input: {},
+                state: "output-available",
+                output: { status: "sent" },
+              },
+            ],
+    };
+    async function refresh(messages: UIMessage[]) {
+      getConversation.mockResolvedValue({ conversation, serializedMessages: messages.map((m) => JSON.stringify(m)) });
+      chat.setMessages.mockClear();
+      sdk.startSession.mockClear();
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      const [merge] = chat.setMessages.mock.calls[0]!;
+      chat.messages = merge(chat.messages);
+      rerender();
+    }
+    await refresh([intro, question, voice]);
+    expect(chat.messages).toEqual([intro, question, voice]);
+    await refresh([intro, voice]);
+    expect(chat.messages).toEqual([intro, voice]);
+    await refresh([intro, voice, late]);
+    expect(chat.messages).toEqual([intro, voice, question, late]);
+  });
+
+  it("restores a completed text answer and its question when a stopped retry removed the question", async () => {
+    const earlier = { ...question, id: "unrelated" };
+    const completed = { ...answer, metadata: { replyTo: question.id, complete: true } };
+    const partial = { ...answer, id: "retry", metadata: { replyTo: question.id, complete: false } };
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    chat.status = "error";
+    chat.messages = [intro, earlier, question, partial];
+    getConversation.mockResolvedValue({
+      conversation,
+      serializedMessages: [intro, earlier, completed, partial, voice].map((m) => JSON.stringify(m)),
+    });
+    renderChat(vi.fn(), { serializedMessages: chat.messages.map((m) => JSON.stringify(m)) });
+    await connect();
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+    const [merge] = chat.setMessages.mock.calls[0]!;
+    expect(merge(chat.messages)).toEqual([intro, earlier, question, completed, voice]);
+    expect(merge([intro, earlier])).toEqual([intro, earlier, question, completed, voice]);
+  });
+
+  it.each(["failed", "sent"] as const)(
+    "reconciles an earlier %s contact reply when another tab stops a retry and withdraws its question",
+    async (status) => {
+      const earlier = { ...question, id: "unrelated" };
+      const partial: UIMessage = {
+        ...answer,
+        metadata: { replyTo: question.id, complete: false },
+        parts: [
+          ...answer.parts,
+          {
+            type: "tool-contact_lucien",
+            toolCallId: "prior",
+            input: {},
+            state: "output-available",
+            output: { status },
+          },
+        ],
+      };
+      const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+      chat.messages = [intro, earlier, question, partial];
+      getConversation.mockResolvedValue({
+        conversation,
+        serializedMessages: [intro, earlier, partial, voice].map((m) => JSON.stringify(m)),
+      });
+      renderChat(vi.fn(), { serializedMessages: chat.messages.map((m) => JSON.stringify(m)) });
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      const [merge] = chat.setMessages.mock.calls[0]!;
+      expect(merge(chat.messages)).toEqual(
+        status === "sent" ? [intro, earlier, question, partial, voice] : [intro, earlier, voice],
+      );
+    },
+  );
+
+  it.each([
+    { order: "before", retry: false, missingQuestion: false },
+    { order: "after", retry: false, missingQuestion: false },
+    { order: "before", retry: true, missingQuestion: false },
+    { order: "after", retry: true, missingQuestion: true },
+    { order: "before", retry: true, missingQuestion: true },
+    { order: "after", retry: false, missingQuestion: true },
+  ])(
+    "keeps a sent receipt arriving $order Stop and the next draft (retry: $retry, missing question: $missingQuestion)",
+    async ({ order, retry, missingQuestion }) => {
+      const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+      const receipt: UIMessage = {
+        id: "receipt",
+        role: "assistant",
+        metadata: { replyTo: question.id, complete: false },
+        parts: [
+          {
+            type: "tool-contact_lucien",
+            toolCallId: "c1",
+            input: {},
+            state: "output-available",
+            output: { status: "sent" },
+          },
+        ],
+      };
+      const saved = [intro, voice, ...(missingQuestion ? [] : [question]), receipt];
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      getConversation.mockImplementation(async () => {
+        await gate;
+        return { conversation, serializedMessages: saved.map((m) => JSON.stringify(m)) };
+      });
+      const { rerender } = renderChat();
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      chat.messages = [
+        intro,
+        question,
+        { ...receipt, id: retry ? "empty-retry" : receipt.id, parts: [], metadata: undefined },
+      ];
+      chat.status = "streaming";
+      rerender();
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Next draft" } });
+      if (order === "before") {
+        release();
+        await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      if (order === "after") {
+        await waitFor(() => expect(screen.getByDisplayValue(/What does he build/)).toBeTruthy());
+        // The real engine applies the undo immediately, before the receipt
+        // changes which messages are marked withdrawn.
+        const [undo] = chat.setMessages.mock.calls[0]!;
+        chat.messages = undo(chat.messages);
+        expect(chat.messages).toEqual([intro]);
+        chat.setMessages.mockClear();
+        release();
+      }
+      await waitFor(() =>
+        expect(chat.setMessages.mock.calls.some(([, options]) => options?.savedTranscript)).toBe(true),
+      );
+      const merged = chat.setMessages.mock.calls.reduce((messages, [apply]) => apply(messages), chat.messages);
+      expect(merged).toEqual([intro, voice, question, receipt]);
+      expect(screen.getByDisplayValue("Next draft")).toBeTruthy();
+    },
+  );
+
   it("preserves a retried pre-call question when the transcript predates its first successful write", async () => {
     chat.messages = [intro, question];
     const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
     const saved = [intro, voice];
-    getConversation.mockResolvedValue({
-      conversation,
-      serializedMessages: saved.map((message) => JSON.stringify(message)),
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    renderChat();
+    getConversation.mockImplementation(async () => {
+      await gate;
+      return { conversation, serializedMessages: saved.map((message) => JSON.stringify(message)) };
+    });
+    chat.status = "error";
+    renderChat(vi.fn(), { serializedMessages: chat.messages.map((m) => JSON.stringify(m)) });
     await connect();
     fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    release();
     await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
     const [merge] = chat.setMessages.mock.calls[0]!;
     expect(merge([intro, question, answer])).toEqual([...saved, question, answer]);

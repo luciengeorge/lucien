@@ -133,7 +133,7 @@
       },
     },
     {
-      "files": ["src/server.ts", "src/start.ts", "src/lib/browser-errors.ts", "src/lib/server-errors.ts", "src/lib/logger.test.ts"],
+      "files": ["src/server.ts", "src/start.ts", "src/lib/browser-errors.ts", "src/lib/browser-error-sdk.ts", "src/lib/server-errors.ts", "src/lib/logger.test.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",

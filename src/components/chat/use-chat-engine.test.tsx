@@ -152,6 +152,11 @@ it.each([true, false])("only clears a failed send if the saved reply belongs to 
   const question = result.current.messages.at(-1)!;
   const answer = { ...intro, id: "saved", metadata: { complete: true, replyTo: matches ? question.id : "other-tab" } };
   const saved = [intro, question, answer];
+  // The raw snapshot alone cannot resolve a failed send if the merge
+  // excluded the answer. Wait until the answer is actually in history.
+  act(() => result.current.setMessages([intro, question], { savedTranscript: saved }));
+  expect(result.current.status).toBe("error");
+  expect(result.current.messages).toEqual([intro, question]);
   act(() => result.current.setMessages(saved, { savedTranscript: saved }));
   if (matches) {
     expect(result.current.status).toBe("ready");
@@ -167,6 +172,138 @@ it.each([true, false])("only clears a failed send if the saved reply belongs to 
     expect(JSON.parse(String(request.mock.calls[1]![1].body)).message).toEqual(question);
     expect(result.current.messages).toEqual([intro, answer, question]);
   }
+});
+
+it("clears a failed turn withdrawn by a stopped retry without restoring its stale partial reply", async () => {
+  const request = vi.fn(async () => new Response("offline", { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const partial: UIMessage = { ...intro, id: "partial", metadata: { replyTo: question.id, complete: false } };
+  act(() => result.current.setMessages([intro, question, partial]));
+  expect(result.current.status).toBe("error");
+
+  const voice: UIMessage = {
+    id: "voice",
+    role: "user",
+    metadata: { channel: "voice" },
+    parts: [{ type: "text", text: "Next topic" }],
+  };
+  const saved: UIMessage[] = [intro, { ...partial, parts: [{ type: "text", text: "Hello there" }] }, voice];
+  // The voice merge discarded the orphaned partial, but it remains in the raw snapshot.
+  act(() => result.current.setMessages([intro, voice], { savedTranscript: saved }));
+  expect(result.current.messages).toEqual([intro, voice]);
+  expect(result.current.status).toBe("ready");
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it.each(["partial", "sent", "complete"])(
+  "reconciles an unsaved %s reply when a later snapshot withdraws its question",
+  async (status) => {
+    const request = vi.fn(async () => new Response("offline", { status: 503 }));
+    vi.stubGlobal("fetch", request);
+    const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+    await act(async () => {
+      await result.current.sendMessage!({ text: "question" });
+    });
+    const question = result.current.messages.at(-1)!;
+    // A disconnected stream has no final replyTo metadata.
+    const reply: UIMessage = {
+      ...intro,
+      id: "local-only",
+      ...(status === "complete" ? { metadata: { replyTo: question.id, complete: true } } : {}),
+      parts:
+        status === "sent"
+          ? [
+              {
+                type: "tool-contact_lucien",
+                toolCallId: "c",
+                input: {},
+                state: "output-available",
+                output: { status },
+              },
+            ]
+          : intro.parts,
+    };
+    act(() => result.current.setMessages([intro, question, reply]));
+    const voice: UIMessage = {
+      id: "voice",
+      role: "user",
+      metadata: { channel: "voice" },
+      parts: [{ type: "text", text: "Next topic" }],
+    };
+    if (status === "complete") act(() => result.current.clearError?.());
+    const first = [intro, question, voice];
+    const merge = (snapshot: UIMessage[]) => (current: UIMessage[]) => [
+      ...snapshot,
+      ...current.filter(({ id }) => id === reply.id),
+    ];
+    act(() => result.current.setMessages(merge(first), { savedTranscript: first }));
+    expect(result.current.status).toBe(status === "partial" ? "error" : "ready");
+    expect(result.current.messages.map((m) => m.id)).toEqual(
+      status === "partial" ? [intro.id, voice.id, question.id, reply.id] : [intro.id, question.id, voice.id, reply.id],
+    );
+
+    const second = [intro, voice];
+    // Neither snapshot stores the reply. Its new neighbor is a voice turn.
+    act(() => result.current.setMessages(merge(second), { savedTranscript: second }));
+    expect(result.current.messages.map((m) => m.id)).toEqual(
+      status === "partial" ? [intro.id, voice.id] : [intro.id, voice.id, question.id, reply.id],
+    );
+    if (status !== "partial") {
+      expect(result.current.messages.at(-2)).toEqual(question);
+      expect(result.current.messages.at(-1)?.parts).toEqual(reply.parts);
+    }
+    expect(result.current.status).toBe("ready");
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
+
+it("drops a disconnected partial after another send moves it away from the failed tail", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("offline", { status: 503 })),
+  );
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  const question = result.current.messages.at(-1)!;
+  const partial: UIMessage = { ...intro, id: "partial", parts: [{ type: "text", text: "Unfinished" }] };
+  act(() => result.current.setMessages([intro, question, partial]));
+  const voice: UIMessage = {
+    id: "voice",
+    role: "user",
+    metadata: { channel: "voice" },
+    parts: [{ type: "text", text: "Next topic" }],
+  };
+  const first = [intro, question, voice];
+  act(() => result.current.setMessages([...first, partial], { savedTranscript: first }));
+  expect(result.current.status).toBe("error");
+  await act(async () => {
+    result.current.clearError?.();
+    await result.current.sendMessage!({ text: "another question" });
+  });
+  const next = result.current.messages.at(-1)!;
+  expect(next.id).not.toBe(question.id);
+  const second = [intro, voice];
+  act(() =>
+    result.current.setMessages(
+      (current) => [...second, ...current.filter((m) => m.id === partial.id || m.id === next.id)],
+      { savedTranscript: second },
+    ),
+  );
+  expect(result.current.messages).toEqual([...second, next]);
+  expect(result.current.status).toBe("error");
 });
 
 it("retries a server-only partial answer without orphaning it or dropping another tab's reply", async () => {

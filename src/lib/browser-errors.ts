@@ -1,12 +1,12 @@
 import { whenIdle } from "./when-idle";
 
-type SDK = typeof import("@sentry/tanstackstart-react");
+type SDK = typeof import("./browser-error-sdk");
 let loading: Promise<SDK> | undefined;
 type BrowserConfig = { dsn: string; environment: string };
 let config: BrowserConfig | undefined;
 
 function load(options: BrowserConfig) {
-  return (loading ??= import("@sentry/tanstackstart-react")
+  return (loading ??= import("./browser-error-sdk")
     .then((sdk) => {
       sdk.init({ ...options, sendDefaultPii: true });
       window.removeEventListener("error", onError);

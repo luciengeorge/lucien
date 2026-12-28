@@ -34,6 +34,19 @@ export function getContactSubmissionStatus(parts: ChatMessage["parts"]): "failed
   return undefined;
 }
 
+export function replyTo({ role, metadata }: ChatMessage) {
+  if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return;
+  return typeof metadata.replyTo === "string" ? metadata.replyTo : undefined;
+}
+
+export function isComplete({ metadata }: ChatMessage) {
+  return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
+}
+
+export function confirmsDelivery(message: ChatMessage) {
+  return message.role === "assistant" && message.parts.some((part) => getContactSubmissionStatus([part]) === "sent");
+}
+
 /** True when a settled assistant turn rendered nothing: no text, and no tool part. */
 export function isEmptyAssistantTurn(parts: ChatMessage["parts"]): boolean {
   const hasText = parts.some((part) => part.type === "text" && "text" in part && part.text.length > 0);

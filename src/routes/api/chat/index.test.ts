@@ -449,6 +449,15 @@ describe("POST /api/chat", () => {
       };
     }
 
+    it("links a reply to its question before any text or tool output arrives", async () => {
+      const reply = await openReply();
+      await reply.write({ type: "start" });
+      await reply.end();
+      expect(reply.out).toEqual([
+        { part: { type: "start" }, metadata: { replyTo: validBody.message.id, complete: false } },
+      ]);
+    });
+
     it("classifies the finished reply from the visitor's question, and sends the mood with the finish", async () => {
       vi.mocked(classifyMood).mockResolvedValue("sheepish");
       const reply = await openReply();

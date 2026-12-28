@@ -5,25 +5,13 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
 
-import { getContactSubmissionStatus } from "./chat.utils";
+import { confirmsDelivery, isComplete, replyTo } from "./chat.utils";
+
 type Engine = ReturnType<typeof createChat>;
 type Update = UIMessage[] | ((messages: UIMessage[]) => UIMessage[]);
 
 function applyUpdate(next: Update, messages: UIMessage[]) {
   return typeof next === "function" ? next(messages) : next;
-}
-
-function replyTo({ role, metadata }: UIMessage) {
-  if (role !== "assistant" || !metadata || typeof metadata !== "object" || !("replyTo" in metadata)) return;
-  return typeof metadata.replyTo === "string" ? metadata.replyTo : undefined;
-}
-
-function isComplete({ metadata }: UIMessage) {
-  return !!metadata && typeof metadata === "object" && "complete" in metadata && metadata.complete === true;
-}
-
-function confirmsDelivery(message: UIMessage) {
-  return message.role === "assistant" && message.parts.some((part) => getContactSubmissionStatus([part]) === "sent");
 }
 
 // The completed stream can be newer than the saved transcript. Only collapse
@@ -68,9 +56,43 @@ function mergePartial(local: UIMessage, saved: UIMessage | undefined) {
   return { ...base, parts: [...parts, ...results.values()] };
 }
 
+// Existing streams may have started before the server sent replyTo on start.
+// Record the link while the failed reply still follows its own question.
+function linkLocalReplies(messages: UIMessage[], failed: boolean) {
+  return messages.map((reply, index) => {
+    const question = messages[index - 1];
+    if (reply.role !== "assistant" || question?.role !== "user" || replyTo(reply)) return reply;
+    if (!(failed && index === messages.length - 1) && !confirmsDelivery(reply)) return reply;
+    const metadata = typeof reply.metadata === "object" ? reply.metadata : {};
+    return { ...reply, metadata: { ...metadata, replyTo: question.id } };
+  });
+}
+
+function reconcileLocalReplies(merged: UIMessage[], local: UIMessage[], saved: UIMessage[]) {
+  const savedIds = new Set(saved.map(({ id }) => id));
+  const visibleIds = new Set(merged.map(({ id }) => id));
+  const questions = new Map(local.filter((m) => m.role === "user").map((m) => [m.id, m]));
+  const parents = new Map<string, UIMessage>();
+  for (const reply of local) {
+    const parent = replyTo(reply);
+    if (!parent || savedIds.has(reply.id) || visibleIds.has(parent)) continue;
+    const question = questions.get(parent);
+    if (question) parents.set(reply.id, question);
+  }
+  if (!parents.size) return merged;
+  return merged.flatMap((message) => {
+    const question = parents.get(message.id);
+    if (!question) return [message];
+    if (!isComplete(message) && !confirmsDelivery(message)) return [];
+    if (visibleIds.has(question.id)) return [message];
+    visibleIds.add(question.id);
+    return [question, message];
+  });
+}
+
 function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
-  const local = engine.messages;
-  const merged = applyUpdate(update, local);
+  const local = linkLocalReplies(engine.messages, engine.status === "error");
+  const merged = reconcileLocalReplies(applyUpdate(update, local), local, saved);
   if (engine.status !== "error") {
     engine.messages = keepCompletedReplies(merged, local);
     return;
@@ -83,9 +105,18 @@ function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
     engine.messages = merged;
     return;
   }
-  // The connection can fail before the first chunk reaches this tab. The
-  // server may still have a partial answer, or several after repeated retries.
-  const replies = saved.filter((message) => message.id === partial?.id || replyTo(message) === question.id);
+  const visibleIds = new Set(merged.map(({ id }) => id));
+  // The merge retains in-flight sends, completed answers and deliveries.
+  // If it removed this question, there is no failed turn left to retry.
+  if (!visibleIds.has(question.id)) {
+    engine.messages = merged;
+    engine.clearError();
+    return;
+  }
+  // An answer excluded by the transcript merge cannot resolve a failed send.
+  const replies = saved.filter(
+    (message) => visibleIds.has(message.id) && (message.id === partial?.id || replyTo(message) === question.id),
+  );
   // A retry gets a new response ID. Prefer its completed reply, but keep
   // a previous attempt that finished on the server after a disconnect.
   const completed = replies.filter(isComplete);
