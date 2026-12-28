@@ -56,9 +56,35 @@ function mergePartial(local: UIMessage, saved: UIMessage | undefined) {
   return { ...base, parts: [...parts, ...results.values()] };
 }
 
+// A local stream can disconnect before the server stores its reply or sends
+// replyTo metadata. Use the original local order, never the new voice order.
+function reconcileLocalReplies(merged: UIMessage[], local: UIMessage[], saved: UIMessage[], failed: boolean) {
+  const savedIds = new Set(saved.map(({ id }) => id));
+  const visibleIds = new Set(merged.map(({ id }) => id));
+  const questions = new Map(local.filter((m) => m.role === "user").map((m) => [m.id, m]));
+  const parents = new Map<string, UIMessage>();
+  for (const [index, reply] of local.entries()) {
+    if (reply.role !== "assistant" || savedIds.has(reply.id)) continue;
+    const parent = replyTo(reply);
+    const failedTail = failed && index === local.length - 1;
+    if (!parent && !failedTail && !confirmsDelivery(reply)) continue;
+    const question = parent ? questions.get(parent) : local[index - 1];
+    if (question?.role === "user" && !visibleIds.has(question.id)) parents.set(reply.id, question);
+  }
+  if (!parents.size) return merged;
+  return merged.flatMap((message) => {
+    const question = parents.get(message.id);
+    if (!question) return [message];
+    if (!confirmsDelivery(message)) return [];
+    if (visibleIds.has(question.id)) return [message];
+    visibleIds.add(question.id);
+    return [question, message];
+  });
+}
+
 function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
   const local = engine.messages;
-  const merged = applyUpdate(update, local);
+  const merged = reconcileLocalReplies(applyUpdate(update, local), local, saved, engine.status === "error");
   if (engine.status !== "error") {
     engine.messages = keepCompletedReplies(merged, local);
     return;

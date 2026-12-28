@@ -202,6 +202,56 @@ it("clears a failed turn withdrawn by a stopped retry without restoring its stal
   expect(request).toHaveBeenCalledOnce();
 });
 
+it.each(["partial", "sent"])(
+  "reconciles an unsaved %s reply when a later snapshot withdraws its question",
+  async (status) => {
+    const request = vi.fn(async () => new Response("offline", { status: 503 }));
+    vi.stubGlobal("fetch", request);
+    const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+    await act(async () => {
+      await result.current.sendMessage!({ text: "question" });
+    });
+    const question = result.current.messages.at(-1)!;
+    // A disconnected stream has no final replyTo metadata.
+    const reply: UIMessage = {
+      ...intro,
+      id: "local-only",
+      parts:
+        status === "sent"
+          ? [
+              {
+                type: "tool-contact_lucien",
+                toolCallId: "c",
+                input: {},
+                state: "output-available",
+                output: { status },
+              },
+            ]
+          : intro.parts,
+    };
+    act(() => result.current.setMessages([intro, question, reply]));
+    const first = [intro, question];
+    act(() => result.current.setMessages([...first, reply], { savedTranscript: first }));
+    expect(result.current.messages).toEqual([intro, question, reply]);
+    expect(result.current.status).toBe(status === "sent" ? "ready" : "error");
+
+    const voice: UIMessage = {
+      id: "voice",
+      role: "user",
+      metadata: { channel: "voice" },
+      parts: [{ type: "text", text: "Next topic" }],
+    };
+    const second = [intro, voice];
+    // The voice merge appends the local-only reply. Neither snapshot stored it.
+    act(() => result.current.setMessages([...second, reply], { savedTranscript: second }));
+    expect(result.current.messages).toEqual(status === "sent" ? [...second, question, reply] : second);
+    expect(result.current.status).toBe("ready");
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
+
 it("retries a server-only partial answer without orphaning it or dropping another tab's reply", async () => {
   const request = vi.fn(async (_url: unknown, _options: RequestInit) => new Response("offline", { status: 503 }));
   vi.stubGlobal("fetch", request);
