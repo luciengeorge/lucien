@@ -526,6 +526,44 @@ describe("voice call", () => {
     expect(merge([intro, question, local])).toEqual([intro, voice, local]);
   });
 
+  it.each(["answer", "receipt"])("recovers a question first seen on a previous call for a late %s", async (kind) => {
+    const { rerender } = renderChat();
+    const voice: UIMessage = { ...answer, id: "voice", metadata: { callId: "call-1", channel: "voice" } };
+    const late: UIMessage = {
+      ...answer,
+      metadata: { replyTo: question.id, complete: kind === "answer" },
+      parts:
+        kind === "answer"
+          ? answer.parts
+          : [
+              {
+                type: "tool-contact_lucien",
+                toolCallId: "c",
+                input: {},
+                state: "output-available",
+                output: { status: "sent" },
+              },
+            ],
+    };
+    async function refresh(messages: UIMessage[]) {
+      getConversation.mockResolvedValue({ conversation, serializedMessages: messages.map((m) => JSON.stringify(m)) });
+      chat.setMessages.mockClear();
+      sdk.startSession.mockClear();
+      await connect();
+      fireEvent.click(screen.getByRole("button", { name: "End call" }));
+      await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
+      const [merge] = chat.setMessages.mock.calls[0]!;
+      chat.messages = merge(chat.messages);
+      rerender();
+    }
+    await refresh([intro, question, voice]);
+    expect(chat.messages).toEqual([intro, question, voice]);
+    await refresh([intro, voice]);
+    expect(chat.messages).toEqual([intro, voice]);
+    await refresh([intro, voice, late]);
+    expect(chat.messages).toEqual([intro, voice, question, late]);
+  });
+
   it("restores a completed text answer and its question when a stopped retry removed the question", async () => {
     const earlier = { ...question, id: "unrelated" };
     const completed = { ...answer, metadata: { replyTo: question.id, complete: true } };

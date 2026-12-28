@@ -59,7 +59,7 @@ function replyLength(message: UIMessage | undefined) {
   return message.parts.reduce((total, part) => (part.type === "text" ? total + part.text.length : total), 0);
 }
 
-function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlyMap<string, UIMessage | undefined>) {
+function withoutWithdrawnTurns(messages: UIMessage[], withdrawn: ReadonlySet<string>) {
   if (!withdrawn.size) return messages;
   return messages.filter((message) => {
     const question = replyTo(message);
@@ -80,8 +80,10 @@ export function ChatConversation({
   // State, not a ref like `stoppedLengthRef` below, because the transcript has to re-render.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set());
   // ChatPage remounts this component when the active conversation changes.
-  // Keep the user message for a late receipt. Empty replies only need an ID.
-  const withdrawnRef = useRef(new Map<string, UIMessage | undefined>());
+  // Keep questions across snapshots, even when a stopped retry temporarily
+  // removes one. Only a completed answer or receipt can restore its parent.
+  const questionsRef = useRef(new Map<string, UIMessage>());
+  const withdrawnRef = useRef(new Set<string>());
   const receiptByQuestionRef = useRef(new Map<string, string>());
   // Once a message has appeared on the server, a later omission is authoritative.
   // Local sends and retries can still be in flight when the snapshot is taken.
@@ -238,9 +240,10 @@ export function ChatConversation({
     // Mark the turn before stop can settle the stream and release a deferred transcript.
     const withdrawn = withdrawnRef.current;
     if (!answered && question?.role === "user") {
-      if (!receiptId) withdrawn.set(question.id, question);
+      questionsRef.current.set(question.id, question);
+      if (!receiptId) withdrawn.add(question.id);
       // A receipt for an earlier attempt doesn't belong to the empty retry.
-      if (last?.role === "assistant" && last.id !== receiptId) withdrawn.set(last.id, undefined);
+      if (last?.role === "assistant" && last.id !== receiptId) withdrawn.add(last.id);
     }
     void Promise.resolve(stop?.()).then(() => {
       if (answered || question?.role !== "user") return;
@@ -365,16 +368,15 @@ export function ChatConversation({
       }
       const saved = parseSerializedMessages(state.serializedMessages);
       const stored = storedIds();
-      const restoredQuestions = new Map<string, UIMessage>();
+      const questions = questionsRef.current;
       for (const message of saved) {
         stored.add(message.id);
+        if (message.role === "user") questions.set(message.id, message);
         const question = replyTo(message);
         if (!question || !confirmsDelivery(message)) continue;
         // A receipt can race Stop in either order. The contact was delivered
         // even if this tab never saw the first chunk.
         receiptByQuestionRef.current.set(question, message.id);
-        const withdrawnQuestion = withdrawnRef.current.get(question);
-        if (withdrawnQuestion) restoredQuestions.set(question, withdrawnQuestion);
         withdrawnRef.current.delete(question);
         withdrawnRef.current.delete(message.id);
         composerRef.current?.confirmDelivery(question);
@@ -401,7 +403,7 @@ export function ChatConversation({
               if (!isComplete(message) && !confirmsDelivery(message)) continue;
               const question =
                 current.find(({ id }) => id === parent) ??
-                restoredQuestions.get(parent) ??
+                questions.get(parent) ??
                 initialMessages.find(({ id }) => id === parent);
               if (question?.role === "user") merged.set(parent, question);
             }
