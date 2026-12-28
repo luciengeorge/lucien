@@ -3,7 +3,12 @@ import type { UIMessage } from "ai";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { createChat } from "./chat-engine";
-import type { ChatStatus } from "./chat.types";
+type Engine = ReturnType<typeof createChat>;
+type Update = UIMessage[] | ((messages: UIMessage[]) => UIMessage[]);
+
+function applyUpdate(next: Update, messages: UIMessage[]) {
+  return typeof next === "function" ? next(messages) : next;
+}
 
 let loading: Promise<typeof import("./chat-engine")> | undefined;
 function loadEngine() {
@@ -23,7 +28,7 @@ export function useChatEngine(id: string | undefined, initial: UIMessage[], onRa
   const [factory, setFactory] = useState<typeof createChat>();
   const [failed, setFailed] = useState(false);
   const [transcript, setTranscript] = useState<{ id: string; messages: UIMessage[] }>();
-  const [instance, setInstance] = useState<ReturnType<typeof createChat>>();
+  const [instance, setInstance] = useState<Engine>();
   const history = transcript && transcript.id === id ? transcript.messages : initial;
   const chat = instance?.id === id ? instance : undefined;
   if (factory && id && !chat) setInstance(factory(id, history, onRateLimit));
@@ -50,19 +55,33 @@ export function useChatEngine(id: string | undefined, initial: UIMessage[], onRa
   );
   // Delayed transcript and stop callbacks can predate the current SDK instance.
   const latest = useRef({ id, chat, history });
+  const pending = useRef<{ engine: Engine; update: Update } | null>(null);
   useLayoutEffect(() => {
     latest.current = { id, chat, history };
-  }, [id, chat, history]);
+    const saved = pending.current;
+    if (!saved) return;
+    if (chat !== saved.engine) {
+      pending.current = null;
+      return;
+    }
+    if (status === "streaming" || status === "submitted") return;
+    pending.current = null;
+    chat.messages = applyUpdate(saved.update, chat.messages);
+  }, [id, chat, history, status]);
 
-  function setMessages(next: UIMessage[] | ((messages: UIMessage[], status: ChatStatus) => UIMessage[])) {
+  function setMessages(next: Update, timing: "now" | "after-stream" = "now") {
     const current = latest.current;
     if (!id || current.id !== id) return;
-    const value =
-      typeof next === "function"
-        ? next(current.chat?.messages ?? current.history, current.chat?.status ?? "ready")
-        : next;
-    if (current.chat) current.chat.messages = value;
-    else setTranscript({ id, messages: value });
+    const engine = current.chat;
+    if (!engine) {
+      setTranscript({ id, messages: applyUpdate(next, current.history) });
+    } else if (timing === "after-stream" && (engine.status === "submitted" || engine.status === "streaming")) {
+      // The SDK can still overwrite the last message. Hold the saved copy until
+      // the stream completes, disconnects or stops, then merge into the latest history.
+      pending.current = { engine, update: next };
+    } else {
+      engine.messages = applyUpdate(next, engine.messages);
+    }
   }
 
   return {

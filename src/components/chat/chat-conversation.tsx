@@ -329,19 +329,15 @@ export function ChatConversation({
       }
       const saved = parseSerializedMessages(state.serializedMessages);
       const before = new Set(visibleMessages.map((message) => message.id));
-      setMessages((current, liveStatus) => {
-        // Only a reply still streaming can safely supersede its saved copy.
-        // On disconnect the server may already have the full answer.
-        const last = current.at(-1);
-        const streamingId = liveStatus === "streaming" && last?.role === "assistant" ? last.id : undefined;
+      setMessages((current) => {
+        // Keep the saved order and complete replies, including those received
+        // before a disconnect. Append local turns the server hasn't seen yet.
         const merged = new Map(saved.map((message) => [message.id, message]));
         for (const message of current) {
-          if (before.has(message.id)) continue;
-          // Map keeps saved questions ahead of answers and appends unsaved turns.
-          if (!merged.has(message.id) || message.id === streamingId) merged.set(message.id, message);
+          if (!before.has(message.id) && !merged.has(message.id)) merged.set(message.id, message);
         }
         return [...merged.values()];
-      });
+      }, "after-stream");
     });
   };
 

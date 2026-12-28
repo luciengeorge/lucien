@@ -39,8 +39,8 @@ it("keeps the transcript readable and waits for both the SDK and the session bef
   expect(result.current.status).toBe("error");
   expect(result.current.messages).toHaveLength(2);
   const merge = vi.fn((messages: UIMessage[]) => messages);
-  act(() => delayedUpdate(merge));
-  expect(merge).toHaveBeenCalledWith(result.current.messages, "error");
+  act(() => delayedUpdate(merge, "after-stream"));
+  expect(merge).toHaveBeenCalledWith(result.current.messages);
   act(() => result.current.clearError?.());
   expect(result.current.status).toBe("ready");
 });
@@ -72,4 +72,48 @@ it("routes a late transcript update to the live engine for the original conversa
   rerender("other");
   act(() => delayedUpdate([voice]));
   expect(result.current.messages).toEqual([intro]);
+});
+
+it("restores a saved reply if the stream disconnects after the transcript arrives", async () => {
+  let disconnect = () => {};
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (part: object) =>
+        controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(part) + "\n\n"));
+      send({ type: "start", messageId: "answer" });
+      send({ type: "text-start", id: "t" });
+      send({ type: "text-delta", id: "t", delta: "Partial" });
+      disconnect = () => controller.error(new Error("connection lost"));
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(stream, { headers: { "Content-Type": "text/event-stream" } })),
+  );
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  const delayedUpdate = result.current.setMessages;
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  let sent: Promise<void> | undefined;
+  act(() => {
+    sent = result.current.sendMessage!({ text: "question" });
+  });
+  await waitFor(() => expect(result.current.messages.at(-1)?.parts[0]).toMatchObject({ text: "Partial" }));
+  const saved: UIMessage = {
+    id: "answer",
+    role: "assistant",
+    parts: [{ type: "text", text: "Partial reply completed" }],
+  };
+  const merge = vi.fn((messages: UIMessage[]) =>
+    messages.map((message) => (message.id === saved.id ? saved : message)),
+  );
+  act(() => delayedUpdate(merge, "after-stream"));
+  expect(merge).not.toHaveBeenCalled();
+  await act(async () => {
+    disconnect();
+    await sent;
+  });
+  expect(result.current.status).toBe("error");
+  expect(merge).toHaveBeenCalledOnce();
+  expect(result.current.messages.at(-1)).toEqual(saved);
 });
