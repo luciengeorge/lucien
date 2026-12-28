@@ -528,7 +528,7 @@ describe("voice call", () => {
     expect(update([intro, question])).toEqual(saved);
     const streaming = { ...answer, parts: [{ type: "text", text: "Here" }] };
     const local = [intro, question, streaming];
-    expect(chat.setMessages.mock.calls[0]![1]).toBe("after-stream");
+    expect(chat.setMessages.mock.calls[0]![1]).toEqual({ savedTranscript: saved });
     expect(update(local)).toEqual(saved);
     const followUp = { ...question, id: "follow-up" };
     expect(update([...local, followUp])).toEqual([...saved, followUp]);
@@ -559,8 +559,8 @@ describe("voice call", () => {
       rerender();
       release();
       await waitFor(() => expect(chat.setMessages).toHaveBeenCalledOnce());
-      const [merge, timing] = chat.setMessages.mock.calls[0]!;
-      expect(timing).toBe("after-stream");
+      const [merge, options] = chat.setMessages.mock.calls[0]!;
+      expect(options).toEqual({ savedTranscript: saved });
       fireEvent.click(screen.getByRole("button", { name: "Stop" }));
       await waitFor(() => expect(chat.setMessages).toHaveBeenCalledTimes(2));
       const undo = chat.setMessages.mock.calls[1]![0];

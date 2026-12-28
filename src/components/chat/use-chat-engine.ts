@@ -10,6 +10,41 @@ function applyUpdate(next: Update, messages: UIMessage[]) {
   return typeof next === "function" ? next(messages) : next;
 }
 
+function applyTranscript(engine: Engine, update: Update, saved: UIMessage[]) {
+  const local = engine.messages;
+  const merged = applyUpdate(update, local);
+  if (engine.status !== "error") {
+    engine.messages = merged;
+    return;
+  }
+
+  // Before the merge, the failed request is still at the end of the local SDK history.
+  const partial = local.at(-1)?.role === "assistant" ? local.at(-1) : undefined;
+  const question = local.at(partial ? -2 : -1);
+  if (question?.role !== "user") {
+    engine.messages = merged;
+    return;
+  }
+  const recovered = saved.some(
+    ({ id, role, metadata }) =>
+      role === "assistant" &&
+      (id === partial?.id ||
+        (typeof metadata === "object" &&
+          metadata !== null &&
+          "replyTo" in metadata &&
+          metadata.replyTo === question.id)),
+  );
+  if (recovered) {
+    engine.messages = merged;
+    engine.clearError();
+    return;
+  }
+  // regenerate() retries the tail. A voice turn or another tab's reply must
+  // never become the retry target or be truncated when the visitor tries again.
+  const others = merged.filter(({ id }) => id !== question.id && id !== partial?.id);
+  engine.messages = [...others, question, ...(partial ? [partial] : [])];
+}
+
 let loading: Promise<typeof import("./chat-engine")> | undefined;
 function loadEngine() {
   return (loading ??= import("./chat-engine").catch((error) => {
@@ -55,7 +90,7 @@ export function useChatEngine(id: string | undefined, initial: UIMessage[], onRa
   );
   // Delayed transcript and stop callbacks can predate the current SDK instance.
   const latest = useRef({ id, chat, history });
-  const pending = useRef<{ engine: Engine; update: Update } | null>(null);
+  const pending = useRef<{ engine: Engine; update: Update; transcript: UIMessage[] } | null>(null);
   useLayoutEffect(() => {
     latest.current = { id, chat, history };
     const saved = pending.current;
@@ -66,21 +101,23 @@ export function useChatEngine(id: string | undefined, initial: UIMessage[], onRa
     }
     if (status === "streaming" || status === "submitted") return;
     pending.current = null;
-    chat.messages = applyUpdate(saved.update, chat.messages);
+    applyTranscript(chat, saved.update, saved.transcript);
   }, [id, chat, history, status]);
 
-  function setMessages(next: Update, timing: "now" | "after-stream" = "now") {
+  function setMessages(next: Update, options?: { savedTranscript: UIMessage[] }) {
     const current = latest.current;
     if (!id || current.id !== id) return;
     const engine = current.chat;
     if (!engine) {
       setTranscript({ id, messages: applyUpdate(next, current.history) });
-    } else if (timing === "after-stream" && (engine.status === "submitted" || engine.status === "streaming")) {
+    } else if (!options) {
+      engine.messages = applyUpdate(next, engine.messages);
+    } else if (engine.status === "submitted" || engine.status === "streaming") {
       // The SDK can still overwrite the last message. Hold the saved copy until
       // the stream completes, disconnects or stops, then merge into the latest history.
-      pending.current = { engine, update: next };
+      pending.current = { engine, update: next, transcript: options.savedTranscript };
     } else {
-      engine.messages = applyUpdate(next, engine.messages);
+      applyTranscript(engine, next, options.savedTranscript);
     }
   }
 

@@ -39,8 +39,9 @@ it("keeps the transcript readable and waits for both the SDK and the session bef
   expect(result.current.status).toBe("error");
   expect(result.current.messages).toHaveLength(2);
   const merge = vi.fn((messages: UIMessage[]) => messages);
-  act(() => delayedUpdate(merge, "after-stream"));
+  act(() => delayedUpdate(merge, { savedTranscript: [intro] }));
   expect(merge).toHaveBeenCalledWith(result.current.messages);
+  expect(result.current.status).toBe("error");
   act(() => result.current.clearError?.());
   expect(result.current.status).toBe("ready");
 });
@@ -107,13 +108,43 @@ it("restores a saved reply if the stream disconnects after the transcript arrive
   const merge = vi.fn((messages: UIMessage[]) =>
     messages.map((message) => (message.id === saved.id ? saved : message)),
   );
-  act(() => delayedUpdate(merge, "after-stream"));
+  act(() => delayedUpdate(merge, { savedTranscript: [intro, saved] }));
   expect(merge).not.toHaveBeenCalled();
   await act(async () => {
     disconnect();
     await sent;
   });
-  expect(result.current.status).toBe("error");
+  expect(result.current.status).toBe("ready");
   expect(merge).toHaveBeenCalledOnce();
   expect(result.current.messages.at(-1)).toEqual(saved);
+});
+
+it.each([true, false])("only clears a failed send if the saved reply belongs to it (matches: %s)", async (matches) => {
+  const request = vi.fn(async (_url: unknown, _options: RequestInit) => new Response("offline", { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useChatEngine("voice", [intro], vi.fn()));
+  act(() => result.current.start());
+  await waitFor(() => expect(result.current.sendMessage).toBeDefined());
+  await act(async () => {
+    await result.current.sendMessage!({ text: "question" });
+  });
+  expect(result.current.status).toBe("error");
+  const question = result.current.messages.at(-1)!;
+  const answer = { ...intro, id: "saved", metadata: { replyTo: matches ? question.id : "other-tab" } };
+  const saved = [intro, question, answer];
+  act(() => result.current.setMessages(saved, { savedTranscript: saved }));
+  if (matches) {
+    expect(result.current.status).toBe("ready");
+    expect(result.current.messages).toEqual(saved);
+    expect(request).toHaveBeenCalledOnce();
+  } else {
+    expect(result.current.status).toBe("error");
+    await act(async () => {
+      result.current.clearError?.();
+      await result.current.regenerate?.();
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(request.mock.calls[1]![1].body)).message).toEqual(question);
+    expect(result.current.messages).toEqual([intro, answer, question]);
+  }
 });
