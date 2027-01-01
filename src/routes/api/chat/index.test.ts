@@ -110,9 +110,31 @@ describe("POST /api/chat", () => {
       const res = await invokePost(postRequest(validBody));
       expect(res.status).toBe(200);
       expect(vi.mocked(fetchAuthQuery)).toHaveBeenCalledWith(expect.anything(), {
+        forGeneration: true,
         conversationId: "conv-123",
         sessionId: "sess-1",
       });
+    });
+
+    it("keeps the session check when an older Convex deployment rejects forGeneration", async () => {
+      vi.mocked(fetchAuthQuery).mockRejectedValueOnce(
+        new Error("ArgumentValidationError: Object contains extra field `forGeneration` that is not in the validator."),
+      );
+      vi.mocked(fetchAuthQuery).mockResolvedValueOnce(null);
+      const res = await invokePost(postRequest(validBody));
+      expect(res.status).toBe(404);
+      expect(vi.mocked(fetchAuthQuery)).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(fetchAuthQuery)).toHaveBeenLastCalledWith(expect.anything(), {
+        conversationId: "conv-123",
+        sessionId: "sess-1",
+      });
+      expect(vi.mocked(streamText)).not.toHaveBeenCalled();
+    });
+
+    it("does not retry unrelated Convex errors", async () => {
+      vi.mocked(fetchAuthQuery).mockRejectedValueOnce(new Error("Service unavailable"));
+      await expect(invokePost(postRequest(validBody))).rejects.toThrow("Service unavailable");
+      expect(vi.mocked(fetchAuthQuery)).toHaveBeenCalledTimes(1);
     });
 
     it("returns 404 when the conversation is not found", async () => {

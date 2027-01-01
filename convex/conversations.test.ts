@@ -42,6 +42,33 @@ describe("createConversation", () => {
 });
 
 describe("getConversationById", () => {
+  test("generation keeps the newest usable history in order and checks ownership", async () => {
+    const t = convexTest(schema, modules);
+    const conversationId = await t.mutation(api.conversations.createConversation, { sessionId: SESSION_A });
+    const args = { conversationId, sessionId: SESSION_A };
+    const empty = await t.query(api.conversations.getConversationById, { ...args, forGeneration: true });
+    expect(empty?.serializedMessages).toEqual([]);
+
+    for (let i = 0; i < 40; i++) {
+      const text = i === 36 ? "Introduce yourself first as Poof" : String(i);
+      await t.mutation(api.conversations.upsertConversationMessage, {
+        ...args,
+        messageJson: persistedMessage({ id: String(i), role: "user", createdAt: i, parts: [{ type: "text", text }] }),
+      });
+    }
+    const full = await t.query(api.conversations.getConversationById, args);
+    const recent = await t.query(api.conversations.getConversationById, { ...args, forGeneration: true });
+    expect(full?.serializedMessages).toHaveLength(39);
+    expect(recent?.serializedMessages).toEqual(full?.serializedMessages.slice(-19));
+    expect(
+      await t.query(api.conversations.getConversationById, {
+        conversationId,
+        sessionId: SESSION_B,
+        forGeneration: true,
+      }),
+    ).toBeNull();
+  });
+
   test("returns null when conversation doesn't exist", async () => {
     const t = convexTest(schema, modules);
     const fakeId = await t.run(async (ctx) => {

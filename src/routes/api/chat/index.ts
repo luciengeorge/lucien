@@ -113,9 +113,20 @@ export const Route = createFileRoute("/api/chat/")({
           });
         }
 
+        const lookup = { conversationId: id, sessionId };
         const conversation = await fetchAuthQuery(api.conversations.getConversationById, {
-          conversationId: id,
-          sessionId,
+          ...lookup,
+          forGeneration: true,
+        }).catch((error: unknown) => {
+          // A preview can reach the previous Convex deployment. Retry only
+          // this read, with the same ownership check, on its old validator.
+          if (
+            error instanceof Error &&
+            error.message.includes("Object contains extra field `forGeneration` that is not in the validator")
+          ) {
+            return fetchAuthQuery(api.conversations.getConversationById, lookup);
+          }
+          throw error;
         });
         if (!conversation) {
           logger.warn("conversation not found", { conversationId: id, requestId });
