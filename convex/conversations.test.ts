@@ -46,6 +46,9 @@ describe("getConversationById", () => {
     const t = convexTest(schema, modules);
     const conversationId = await t.mutation(api.conversations.createConversation, { sessionId: SESSION_A });
     const args = { conversationId, sessionId: SESSION_A };
+    const empty = await t.query(api.conversations.getConversationById, { ...args, forGeneration: true });
+    expect(empty?.serializedMessages).toEqual([]);
+
     for (let i = 0; i < 40; i++) {
       const text = i === 36 ? "Introduce yourself first as Poof" : String(i);
       await t.mutation(api.conversations.upsertConversationMessage, {
