@@ -114,6 +114,7 @@ export const Route = createFileRoute("/api/chat/")({
         }
 
         const conversation = await fetchAuthQuery(api.conversations.getConversationById, {
+          forGeneration: true,
           conversationId: id,
           sessionId,
         });

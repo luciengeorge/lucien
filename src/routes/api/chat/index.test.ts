@@ -110,6 +110,7 @@ describe("POST /api/chat", () => {
       const res = await invokePost(postRequest(validBody));
       expect(res.status).toBe(200);
       expect(vi.mocked(fetchAuthQuery)).toHaveBeenCalledWith(expect.anything(), {
+        forGeneration: true,
         conversationId: "conv-123",
         sessionId: "sess-1",
       });

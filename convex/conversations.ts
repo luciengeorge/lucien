@@ -2,8 +2,9 @@ import { v } from "convex/values";
 import { z } from "zod";
 
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 
+import { MAX_HISTORY_MESSAGES } from "../src/lib/chat-types";
 import { mutation, query } from "./_generated/server";
 
 const SerializableValueSchema: z.ZodTypeAny = z.lazy(() =>
@@ -155,54 +156,81 @@ export const createConversation = mutation({
   },
 });
 
+function hydrateMessage(message: Doc<"messages">, rawParts: Doc<"messageParts">[]) {
+  const parsedParts = rawParts
+    .slice()
+    .sort((a, b) => a.order - b.order)
+    .map((part) => MessagePartShapeSchema.safeParse(deserializeJson(part.partJson)).data)
+    .filter((part): part is MessagePart => part !== undefined);
+
+  if (isLegacyIntroBootstrapMessage(message.role, parsedParts)) {
+    return null;
+  }
+
+  return serializeJson({
+    id: message.uiMessageId,
+    metadata: deserializeJson(message.metadataJson),
+    parts: parsedParts,
+    role: message.role,
+  });
+}
+
+// The incoming user message occupies the final slot. Skip legacy bootstrap
+// messages before counting, and keep the full transcript query for the UI.
+async function generationHistory(ctx: QueryCtx, conversationId: Id<"conversations">) {
+  const recent: string[] = [];
+  const newest = ctx.db
+    .query("messages")
+    .withIndex("by_conversation_id", (q) => q.eq("conversationId", conversationId))
+    .order("desc");
+  for await (const message of newest) {
+    const parts = await ctx.db
+      .query("messageParts")
+      .withIndex("by_message_id", (q) => q.eq("messageId", message._id))
+      .collect();
+    const serialized = hydrateMessage(message, parts);
+    if (serialized !== null) recent.push(serialized);
+    if (recent.length >= MAX_HISTORY_MESSAGES - 1) break;
+  }
+  return recent.reverse();
+}
+
+async function fullHistory(ctx: QueryCtx, conversationId: Id<"conversations">) {
+  const messages = await ctx.db
+    .query("messages")
+    .withIndex("by_conversation_id", (q) => q.eq("conversationId", conversationId))
+    .collect();
+
+  const allParts = await ctx.db
+    .query("messageParts")
+    .withIndex("by_conversation", (q) => q.eq("conversationId", conversationId))
+    .collect();
+
+  const partsByMessageId = new Map<string, typeof allParts>();
+  for (const part of allParts) {
+    const existing = partsByMessageId.get(part.messageId);
+    if (existing) {
+      existing.push(part);
+    } else {
+      partsByMessageId.set(part.messageId, [part]);
+    }
+  }
+
+  return messages
+    .map((message) => hydrateMessage(message, partsByMessageId.get(message._id) ?? []))
+    .filter((value): value is string => value !== null);
+}
+
 export const getConversationById = query({
-  args: { conversationId: v.id("conversations"), sessionId: v.string() },
-  handler: async (ctx, { conversationId, sessionId }) => {
+  args: { conversationId: v.id("conversations"), sessionId: v.string(), forGeneration: v.optional(v.boolean()) },
+  handler: async (ctx, { conversationId, sessionId, forGeneration }) => {
     const conversation = await ctx.db.get(conversationId);
     if (!conversation) return null;
     if (conversation.sessionId !== sessionId) return null;
 
-    const messages = await ctx.db
-      .query("messages")
-      .withIndex("by_conversation_id", (q) => q.eq("conversationId", conversation._id))
-      .collect();
-
-    const allParts = await ctx.db
-      .query("messageParts")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
-      .collect();
-
-    const partsByMessageId = new Map<string, typeof allParts>();
-    for (const part of allParts) {
-      const existing = partsByMessageId.get(part.messageId);
-      if (existing) {
-        existing.push(part);
-      } else {
-        partsByMessageId.set(part.messageId, [part]);
-      }
-    }
-
-    const hydratedMessages = messages
-      .map((message) => {
-        const rawParts = partsByMessageId.get(message._id) ?? [];
-        const parsedParts = rawParts
-          .slice()
-          .sort((a, b) => a.order - b.order)
-          .map((part) => MessagePartShapeSchema.safeParse(deserializeJson(part.partJson)).data)
-          .filter((part): part is MessagePart => part !== undefined);
-
-        if (isLegacyIntroBootstrapMessage(message.role, parsedParts)) {
-          return null;
-        }
-
-        return serializeJson({
-          id: message.uiMessageId,
-          metadata: deserializeJson(message.metadataJson),
-          parts: parsedParts,
-          role: message.role,
-        });
-      })
-      .filter((value): value is string => typeof value === "string");
+    const hydratedMessages = forGeneration
+      ? await generationHistory(ctx, conversationId)
+      : await fullHistory(ctx, conversationId);
 
     return {
       conversation: {
