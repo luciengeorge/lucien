@@ -16,6 +16,7 @@ const { title: TITLE, description: DESCRIPTION } = RESUME_META;
 
 export const Route = createFileRoute("/resume")({
   component: ResumePage,
+  codeSplitGroupings: [["loader", "component"]],
   loader: () => loadResume(),
   head: ({ loaderData }) => {
     const resume = loaderData;

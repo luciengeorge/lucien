@@ -1,7 +1,7 @@
 import { PageScroll } from "#/components/page-scroll";
 import { formatArticleDate } from "#/lib/content/article-date";
 import { WRITING_INDEX_META } from "#/lib/content/page-meta";
-import { WRITING_ENTRIES } from "#/lib/content/registry";
+import { WRITING_META } from "#/lib/content/writing-meta";
 import { buildSeoHead } from "#/lib/seo";
 import { SITE_URL } from "#/lib/site-config";
 import { ArrowRight01Icon } from "@hugeicons-pro/core-stroke-rounded";
@@ -18,7 +18,7 @@ const structuredData = {
   name: TITLE,
   description: DESCRIPTION,
   author: { "@id": `${SITE_URL}/#person` },
-  blogPost: WRITING_ENTRIES.map((entry) => ({
+  blogPost: WRITING_META.map((entry) => ({
     "@type": "BlogPosting",
     headline: entry.title,
     description: entry.description,
@@ -53,7 +53,7 @@ function WritingIndexPage() {
         </header>
 
         <ol className="flex flex-col gap-4">
-          {WRITING_ENTRIES.map((entry) => (
+          {WRITING_META.map((entry) => (
             <li key={entry.slug}>
               <Link
                 to="/writing/$slug"
