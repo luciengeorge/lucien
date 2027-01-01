@@ -2,17 +2,17 @@ import type { ChatConversationState } from "#/lib/chat-types";
 import type { UIMessage } from "ai";
 
 import { getTextFromMessage, parseSerializedMessages } from "#/lib/chat-types";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 const CONTEXT_TURNS = 20;
 const CONTEXT_MAX_CHARS = 4000;
 const CONTEXT_HEADER = "Before this call, the visitor chatted with you by text. The chat so far:";
 
-const VoiceMetadataSchema = z.object({ callId: z.string().optional(), channel: z.literal("voice") });
+const VoiceMetadataSchema = z.object({ callId: z.optional(z.string()), channel: z.literal("voice") });
 
 export type ContactPrefill = { contact?: string; message?: string; name?: string };
 
-const prefillField = (max: number) => z.string().trim().max(max).min(1);
+const prefillField = (max: number) => z.string().check(z.trim(), z.maxLength(max), z.minLength(1));
 
 /** What `show_contact_form` may carry, held to the form's own limits. A bad field is dropped, not the rest. */
 export function contactPrefillOf(parameters: unknown): ContactPrefill {

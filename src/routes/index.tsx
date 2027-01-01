@@ -1,7 +1,6 @@
 import type { ChatConversationState } from "#/lib/chat-types";
 
 import { ChatPage } from "#/components/chat/chat-page";
-import { fetchHomepageIntro } from "#/lib/homepage-intro";
 import { SITE_URL } from "#/lib/site-config";
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -12,6 +11,7 @@ import { createFileRoute } from "@tanstack/react-router";
 // client-side on mount (see ChatConversation), which returns the same intro.
 export const Route = createFileRoute("/")({
   loader: async () => {
+    const { fetchHomepageIntro } = await import("#/lib/homepage-intro");
     const introText = await fetchHomepageIntro();
     const introMessage = {
       id: "intro",

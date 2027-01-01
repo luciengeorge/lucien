@@ -8,7 +8,7 @@ import { AnimatePresence, useReducedMotion } from "motion/react";
 import * as motion from "motion/react-m";
 import { useEffect, useMemo, useState } from "react";
 import { match } from "ts-pattern";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 import type { ChatMessage, ChatStatus } from "./chat.types";
 import type { PoofMarkState, PoofMoodCue } from "./poof-mark";

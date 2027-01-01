@@ -9,6 +9,7 @@ import { SITE_URL } from "#/lib/site-config";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/work/$slug")({
+  codeSplitGroupings: [["loader", "component"]],
   loader: ({ params }) => {
     const entry = findWorkEntry(params.slug);
     if (!entry) throw notFound();

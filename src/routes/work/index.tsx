@@ -2,7 +2,7 @@ import { DownloadCvButton } from "#/components/download-cv-button";
 import { PageScroll } from "#/components/page-scroll";
 import { CompanyLogo } from "#/components/resume/company-logo";
 import { WORK_INDEX_META } from "#/lib/content/page-meta";
-import { WORK_ENTRIES } from "#/lib/content/registry";
+import { WORK_META } from "#/lib/content/work-meta";
 import { buildSeoHead } from "#/lib/seo";
 import { SITE_URL } from "#/lib/site-config";
 import { ArrowRight01Icon } from "@hugeicons-pro/core-stroke-rounded";
@@ -20,7 +20,7 @@ const structuredData = {
   description: DESCRIPTION,
   mainEntity: {
     "@type": "ItemList",
-    itemListElement: WORK_ENTRIES.map((entry, index) => ({
+    itemListElement: WORK_META.map((entry, index) => ({
       "@type": "ListItem",
       position: index + 1,
       url: `${SITE_URL}/work/${entry.slug}`,
@@ -58,7 +58,7 @@ function WorkIndexPage() {
         </header>
 
         <ol className="flex flex-col gap-4">
-          {WORK_ENTRIES.map((entry) => (
+          {WORK_META.map((entry) => (
             <li key={entry.slug}>
               <Link
                 to="/work/$slug"

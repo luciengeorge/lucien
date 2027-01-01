@@ -52,6 +52,13 @@ describe("parseSerializedMessages", () => {
     expect(parsed[0]?.parts[1]).toMatchObject({ type: "tool-download_resume", toolCallId: "call_1" });
   });
 
+  it("rejects empty message IDs and parts without a string type", () => {
+    const emptyId = { id: "", role: "assistant", parts: [] };
+    const badPart = { id: "msg-1", role: "assistant", parts: [{ type: 42 }] };
+    expect(() => parseSerializedMessages([JSON.stringify(emptyId)])).toThrow();
+    expect(() => parseSerializedMessages([JSON.stringify(badPart)])).toThrow();
+  });
+
   it("throws on invalid role", () => {
     const messages = [JSON.stringify({ id: "x", role: "robot", parts: [] })];
     expect(() => parseSerializedMessages(messages)).toThrow();

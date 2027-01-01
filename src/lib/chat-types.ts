@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
 
-import { z } from "zod";
+import { z } from "zod/mini";
 
 export type { ChatConversationState } from "./chat-request";
 
@@ -8,14 +8,10 @@ export const MAX_MESSAGE_CHARS = 8000;
 export const MAX_MESSAGE_PARTS = 20;
 export const MAX_HISTORY_MESSAGES = 20;
 
-export const UIMessagePartSchema = z
-  .object({
-    type: z.string(),
-  })
-  .catchall(z.any());
+export const UIMessagePartSchema = z.catchall(z.object({ type: z.string() }), z.any());
 
 const StoredUIMessageShapeSchema = z.object({
-  id: z.string().min(1),
+  id: z.string().check(z.minLength(1)),
   parts: z.array(UIMessagePartSchema),
   role: z.enum(["assistant", "system", "user"]),
 });

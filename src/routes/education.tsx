@@ -23,6 +23,7 @@ const structuredData = (alumniOf: string[]) => ({
 });
 
 export const Route = createFileRoute("/education")({
+  codeSplitGroupings: [["loader", "component"]],
   loader: () => loadResume().education,
   component: EducationPage,
   head: ({ loaderData }) => {
